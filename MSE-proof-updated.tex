@@ -1,0 +1,691 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+
+\title{Minimizing MSE Theory}
+\author{Dimitrios Mandravelis}
+\date{23 February 2026}
+
+\makeatletter
+\renewcommand{\maketitle}{
+  \begin{center}
+    {\LARGE \@title \par}
+    \vskip 0.5em
+    {\large \@author \par}
+    \vskip 0.5em
+    {\@date}
+  \end{center}
+  \vskip 1em
+}
+\makeatother
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{mathtools}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\maketitle
+
+\noindent\textbf{Main takeaway.} 
+Let $\mathcal D_n=\{(\alpha_i,x_i,\tau_i)\}_{i=1}^n$ denote the observed donor pool, a random sample from the superpopulation of collaborations between celebrities and apparel companies. 
+Most similar donors minimize the upper bound of
+\[
+\sup_{f \in \mathcal F_{\text{loc-Lip}}} 
+\mathbb{E}_{\mathcal D_n}[\mathrm{MSE}_f(S)]
+\]
+under uniform weights, and under inverse-distance or inverse-variance weights whenever the bias reduction dominates any variance inflation (formally characterized below).
+
+\vspace{0.5cm}
+
+\noindent\textbf{Abstract / Summary}
+
+We consider a donor pool equipped with a similarity measure $d(\cdot,\cdot)$ such that the local Lipschitz condition
+\[
+|f(x)-f(x_T)| \le L d(x,x_T)
+\]
+is meaningful within the eligible donor set. For a fixed $k$, we study which subset $S$ minimizes
+\[
+\sup_{f \in \mathcal F_{\text{loc-Lip}}} 
+\mathbb{E}_{\mathcal D_n}[\mathrm{MSE}_f(S)].
+\]
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Uniform weights ($w_i=1$):} \\
+The most similar donor set $S_{MS}$ minimizes the upper bound of
+\[
+\sup_{f \in \mathcal F_{\text{loc-Lip}}} 
+\mathbb{E}_{\mathcal D_n}[\mathrm{MSE}_f(S)].
+\]
+
+\item \textbf{Inverse-distance weights ($w_i=1/d_{iT}$):} \\
+The upper bound of the bias term is minimized by $S_{MS}$. The variance term depends on
+\[
+H(S)=\sum_{i\in S} \tilde w_i^2
+=\frac{1+\mathrm{CV}_S^2}{k}.
+\]
+Using majorization and Schur-convexity, it suffices to compare contiguous
+$k$-blocks in the sorted distance list. If
+\[
+\mathrm{CV}_{S_{MS}}^2 \le \mathrm{CV}_{S_R}^2
+\]
+for all contiguous competitors $S_R$, then $S_{MS}$ minimizes the MSE upper bound.
+If
+\[
+\mathrm{CV}_{S_{MS}}^2 > \mathrm{CV}_{S_R}^2,
+\]
+a sufficient condition for optimality is
+\[
+\frac{L^2}{C} \ge \Gamma(S_{MS},S_R),
+\qquad
+C=\sigma^2+\mathbb{E}[\tau^2].
+\]
+Thus optimality depends on the signal-to-noise ratio $L^2/C$.
+
+\item \textbf{Inverse-variance weights ($w_i=1/\tau_i^2$):} \\
+The same condition
+\[
+\frac{L^2}{C} \ge \Gamma(S_{MS},S_R)
+\]
+characterizes when $S_{MS}$ minimizes the bound, but the minimizer of
+$\mathrm{CV}_S^2$ need not correspond to a contiguous block.
+\end{itemize}
+
+Finally, we propose a practical method for selecting $k$, by using stability-based selection (choosing the smallest $k$
+for which $\widehat{\alpha}_T(k)$ stabilizes).
+
+\newpage
+
+\section{Introduction and Sampling Model}
+
+In our setting, the donor pool consists of collaborations between celebrities and apparel companies. However, we do not observe the full population of possible collaborations. Instead, after imposing eligibility criteria (e.g., recency of collaboration and similarity in occupation to the target celebrity), we obtain a subset of eligible collaborations. We model this subset as a random sample from a broader \emph{superpopulation} of eligible collaborations.
+
+Formally, let
+\[
+\mathcal{P}=\big\{\big(\alpha_i,x_i,\tau_i\big)\big\}_{i \in I}, \qquad I \subset \mathbb{N},
+\]
+denote the population of all collaborations, where:
+\begin{itemize}
+    \item $\alpha_i$ is the (true) impact/effect of collaboration $i$ on the outcome of interest (e.g., percent change in revenue),
+    \item $x_i$ is an index/time series (e.g., popularity trajectory) that we believe explains most variation in $\alpha_i$,
+    \item $\tau_i$ is the estimation standard deviation (or noise scale) associated with estimating $\alpha_i$.
+\end{itemize}
+
+The observed donor pool is a random sample
+\[
+\mathcal{D}_n=\big\{\big(\alpha_i,x_i,\tau_i\big)\big\}_{i \in J}, \qquad J \subset I,\quad |J|=n,
+\]
+drawn from $\mathcal{P}$. We write $\mathbb{E}_{\mathcal{D}_n}[\cdot]$ for expectation with respect to this sampling of the donor pool.
+
+\section{Setup}
+
+Fix a target unit $T$ and an observed donor pool $\mathcal{D}_n$ of size $n$ indexed by $i=1,\dots,n$.
+
+\subsection{Structural model for effects}
+
+We assume the magnitude of the collaboration effect is mostly driven by a popularity-related index/time series $x_i$. We model
+\[
+\alpha_i = f(x_i) + \varepsilon_i,
+\]
+where:
+\[
+\mathbb{E}[\varepsilon_i\mid x_i]=0,\qquad \mathrm{Var}(\varepsilon_i\mid x_i)=\sigma^2,
+\]
+and $f$ is an unknown function mapping time-series features into effects.
+(Here $x_i$ can be vector-valued or a full time series; we only require that a distance $d(x_i,x_T)$ is well-defined.)
+
+\subsection{Observed estimates}
+
+We observe noisy estimates for donors (but not for the target):
+\[
+\widehat{\alpha}_i = \alpha_i + \eta_i,\qquad i=1,\dots,n,
+\]
+where
+\[
+\mathbb{E}[\eta_i\mid x_i]=0,\qquad \mathrm{Var}(\eta_i\mid x_i)=\tau_i^2.
+\]
+Hence,
+\[
+\mathbb{E}[\widehat{\alpha}_i\mid x_i]=\mathbb{E}[\alpha_i\mid x_i]=f(x_i).
+\]
+\vspace{0.5pt}
+
+{\color{red}
+Possible justification for $\mathrm{Var}(\varepsilon_i + \eta_i \mid x_i)=\sigma^2 + \tau_i^2$ below:
+}
+\begin{itemize}
+    \item We observe the realized donor effects $\alpha_i$ from historical data.
+The quantity $\widehat{\alpha}_i$ denotes a noisy estimate of $\alpha_i$
+produced by an estimation procedure (e.g.\ time-series modeling).
+We interpret $\varepsilon_i$ as structural heterogeneity in the true effect
+relative to $f(x_i)$, and $\eta_i$ as estimation noise arising from the
+sampling variability of the estimation method.
+We assume that $\eta_i$ is independent of $\varepsilon_i$.
+Consequently,
+\[
+\mathrm{Var}(\widehat{\alpha}_i \mid x_i)
+=
+\mathrm{Var}(\varepsilon_i + \eta_i \mid x_i)
+=
+\sigma^2 + \tau_i^2.
+\]
+\item We interpret $\varepsilon_i$ as structural heterogeneity in the true effect
+relative to $f(x_i)$, and $\eta_i$ as estimation noise arising from the
+sampling variability of the estimation procedure.
+These represent distinct sources of randomness.
+We assume that
+\[
+\mathbb{E}[\eta_i \varepsilon_i \mid x_i]=0,
+\]
+so that the cross-term vanishes in the variance decomposition.
+Consequently,
+\[
+\mathrm{Var}(\widehat{\alpha}_i \mid x_i)
+=
+\sigma^2 + \tau_i^2.
+\]
+\end{itemize}
+
+\subsection{Distance and the key intuition}
+
+Let $d(\cdot,\cdot)$ be a distance between time series/indices (e.g., Fr\'echet distance, edit-based distances, or a combination). The distance is not arbitrary: it must reflect the modeling intuition
+\[
+d(x_i,x_T)\ \text{small} \quad \Rightarrow \quad \alpha_i \approx \alpha_T.
+\]
+So the distance is part of the identifying strategy: it is chosen so that ``similar popularity dynamics'' implies ``similar impact''.
+
+\subsection{Local Lipschitz assumption}
+
+We assume $f$ is locally Lipschitz around $x_T$: there exist constants $L>0$ and $r>0$ such that for all $x$ with $d(x,x_T)\le r$,
+\[
+|f(x)-f(x_T)| \le L\, d(x,x_T).
+\]
+
+The Lipschitz condition is local and is intended to describe behavior of $f$
+within a region of economically comparable collaborations. In practice, the
+observed donor pool is constructed using contextual eligibility criteria
+(e.g.\ similarity in profession and recency of collaboration) that restrict
+attention to donors plausibly lying in this local region. The subsequent
+distance-based selection is therefore applied within a pool already designed
+to satisfy the comparability conditions under which the local Lipschitz
+assumption is appropriate.
+
+\paragraph{Scaling note (interpretation of $L$).}
+The value of $L$ depends on the scale of the distance $d(\cdot,\cdot)$ and on the units of $\alpha$ (e.g., $\alpha$ may lie in roughly $[0,0.1]$ if it is a 0\%--10\% revenue impact). So $L$ is only interpretable relative to how $d$ is constructed and scaled. This is fine, but we should keep the scale in mind when comparing $L$ to other quantities later.\\
+
+\section{Estimator}
+
+Fix an integer $k<n$ and a donor subset $S\subseteq\{1,\dots,n\}$ with $|S|=k$. Consider an estimator of the form
+\[
+\widehat{\alpha}_T(S) \;=\; \sum_{i\in S} \widetilde{w}_i\,\widehat{\alpha}_i,
+\qquad
+\widetilde{w}_i \;=\; \frac{w_i}{\sum_{j\in S} w_j},
+\qquad
+\sum_{i\in S}\widetilde{w}_i=1,
+\]
+where $w_i>0$ are unnormalized weights (e.g., uniform weights $w_i=1$, inverse-distance weights $w_i=1/d(x_i,x_T)$, or inverse-variance weights $w_i=1/\widehat{\tau}_i^2$).
+
+Conditioning on the realized donor pool $\mathcal{D}_n$ (so $x_i$ are fixed), we have
+\[
+\mathbb{E}\!\left[\widehat{\alpha}_T(S)\mid \mathcal{D}_n\right]
+= \sum_{i\in S}\widetilde{w}_i\,\mathbb{E}[\widehat{\alpha}_i\mid x_i]
+= \sum_{i\in S}\widetilde{w}_i\,f(x_i).
+\]
+
+\section{Bias and a worst-case bias bound}
+
+We study the bias for estimating $f(x_T)$:
+\[
+\mathrm{Bias}_f(S)
+\;=\;
+\mathbb{E}\!\left[\widehat{\alpha}_T(S)\mid \mathcal{D}_n\right] - f(x_T)
+=
+\sum_{i\in S}\widetilde{w}_i\big(f(x_i)-f(x_T)\big).
+\]
+Using $\sum_{i\in S}\widetilde{w}_i=1$ and the Lipschitz assumption (for donors within radius $r$), 
+we get the bound
+\[
+|\mathrm{Bias}_f(S)|
+\le
+\sum_{i\in S}\widetilde{w}_i\,|f(x_i)-f(x_T)|
+\le
+L\sum_{i\in S}\widetilde{w}_i\,d(x_i,x_T).
+\]
+Define the (conditional) bias bound
+\[
+B(S)\;:=\;L\sum_{i\in S}\widetilde{w}_i\,d(x_i,x_T).
+\]
+Since $B(S)$ is measurable given $\mathcal{D}_n$, taking expectation over the donor sampling does not change the right-hand side:
+\[
+\mathbb{E}_{\mathcal{D}_n}\!\left[|\mathrm{Bias}_f(S)|\right]
+\le
+\mathbb{E}_{\mathcal{D}_n}\!\left[B(S)\right].
+\]
+(And if we condition on a realized $\mathcal{D}_n$, then $|\mathrm{Bias}_f(S)|\le B(S)$ holds deterministically under the Lipschitz condition.)
+
+\section{The most-similar donor set and minimax bias}
+
+Let $d_{iT}:=d(x_i,x_T)$ and define the $k$ most similar donors as
+\[
+S_{\mathrm{MS}}
+:= \text{the set of $k$ indices with the smallest distances } d_{iT}.
+\]
+Let $S_R$ be any other subset of size $k$.
+
+\subsection{Lemma (bias bound is minimized by nearest neighbors for common weight choices)}
+
+\textbf{Lemma 1.}
+If either (i) $w_i=1$ for all $i$, or (ii) $w_i=1/d_{iT}$ for all $i$ (inverse-distance weights), then
+\[
+\sum_{i\in S_{\mathrm{MS}}}\widetilde{w}_i\,d_{iT}
+\le
+\sum_{i\in S_R}\widetilde{w}_i\,d_{iT}.
+\]
+Equivalently, $B(S_{\mathrm{MS}})\le B(S_R)$ for these weighting schemes.
+
+\begin{proof}
+\emph{Case (i): uniform weights.}
+Then $\widetilde{w}_i=1/k$ for $i\in S$, so
+\[
+\sum_{i\in S}\widetilde{w}_i\,d_{iT}
+=
+\frac{1}{k}\sum_{i\in S}d_{iT}.
+\]
+This is minimized by choosing the $k$ smallest distances, i.e.\ $S=S_{\mathrm{MS}}$.
+
+\emph{Case (ii): inverse-distance weights.}
+If $w_i=1/d_{iT}$, then for any $S$ with $|S|=k$,
+\[
+\widetilde{w}_i=\frac{(1/d_{iT})}{\sum_{j\in S}(1/d_{jT})}
+\quad\Rightarrow\quad
+\widetilde{w}_i\,d_{iT}
+=
+\frac{1}{\sum_{j\in S}(1/d_{jT})}.
+\]
+Summing over $k$ donors gives
+\[
+\sum_{i\in S}\widetilde{w}_i\,d_{iT}
+=
+\frac{k}{\sum_{j\in S}(1/d_{jT})}.
+\]
+Thus the expression is minimized when $\sum_{j\in S}(1/d_{jT})$ is maximized. Since $t\mapsto 1/t$ is decreasing on $(0,\infty)$, choosing the $k$ smallest distances yields the largest sum of reciprocals, hence $S=S_{\mathrm{MS}}$ minimizes the expression.
+\end{proof}
+
+\subsection{Minimax bias conclusion}
+
+Let $\mathcal{F}$ be the class of functions that are locally Lipschitz around $x_T$ with constant $L$ (and within radius $r$). Since $|\mathrm{Bias}_f(S)|\le B(S)$ and Lemma 1 shows $B(S_{\mathrm{MS}})\le B(S_R)$ for the weight choices above, we have the minimax bias statement (for those weights):
+\[
+\sup_{f\in\mathcal{F}}\mathbb{E}_{\mathcal{D}_n}\!\left[|\mathrm{Bias}_f(S_{\mathrm{MS}})|\right]
+\le
+\sup_{f\in\mathcal{F}}\mathbb{E}_{\mathcal{D}_n}\!\left[|\mathrm{Bias}_f(S_R)|\right].
+\]
+Therefore,
+\[
+S_{MS}
+=
+\arg\min_{|S|=k}
+\sup_{f\in\mathcal F}
+\mathbb{E}_{\mathcal D_n}\!\left[|\mathrm{Bias}_f(S)|\right].
+\]
+That is, $S_{MS}$ is minimax with respect to worst-case bias over the local Lipschitz class, implying that selecting the most similar donors is robust to misspecification of $f$ within this class, at least in terms of worst-case bias.
+
+\section{MSE decomposition and an upper bound}
+
+Define the MSE for predicting $f(x_T)$:
+\[
+\mathrm{MSE}_f(S)
+:=
+\mathbb{E}\Big[\big(\widehat{\alpha}_T(S)-f(x_T)\big)^2 \,\Big|\, \mathcal{D}_n\Big]
+=
+\mathrm{Bias}_f(S)^2 + \mathrm{Var}\!\left(\widehat{\alpha}_T(S)\mid \mathcal{D}_n\right).
+\]
+Because $\widehat{\alpha}_i=f(x_i)+\varepsilon_i+\eta_i$ and (conditionally) $\varepsilon_i$ and $\eta_i$ have variances $\sigma^2$ and $\tau_i^2$, we get
+\[
+\mathrm{Var}\!\left(\widehat{\alpha}_T(S)\mid \mathcal{D}_n\right)
+=
+\sum_{i\in S}\widetilde{w}_i^2(\sigma^2+\tau_i^2),
+\]
+since $\sigma^2,\tau_i^2$ are conditionally independent across donors.
+
+Hence
+\[
+\mathrm{MSE}_f(S)
+=
+\mathrm{Bias}_f(S)^2+\sum_{i\in S}\widetilde{w}_i^2(\sigma^2+\tau_i^2).
+\]
+Taking expectation over donor sampling $\mathcal{D}_n$,
+\[
+\mathbb{E}_{\mathcal{D}_n}[\mathrm{MSE}_f(S)]
+=
+\mathbb{E}_{\mathcal{D}_n}[\mathrm{Bias}_f(S)^2]
++
+\mathbb{E}_{\mathcal{D}_n}\!\left[\sum_{i\in S}\widetilde{w}_i^2(\sigma^2+\tau_i^2)\right].
+\]
+
+\paragraph{A simplifying assumption on estimation noise.}
+To obtain a clean bound, we assume the estimation noise levels $\{\tau_i^2\}$ are not systematically related to the subset selection beyond what is already encoded in $\mathcal{D}_n$; in particular, we treat $\tau_i^2$ as coming from a common distribution across donors with finite mean. Then
+\[
+\mathbb{E}_{\mathcal{D}_n}[\tau_i^2]=\mathbb{E}[\tau^2]
+\quad \text{(same for all donors).}
+\]
+With this,
+\[
+\mathbb{E}_{\mathcal{D}_n}[\mathrm{MSE}_f(S)]
+=
+\mathbb{E}_{\mathcal{D}_n}[\mathrm{Bias}_f(S)^2]
++
+(\sigma^2+\mathbb{E}[\tau^2])\,\mathbb{E}_{\mathcal{D}_n}\!\left[\sum_{i\in S}\widetilde{w}_i^2\right].
+\]
+
+Now use $|\mathrm{Bias}_f(S)|\le B(S)$, so $\mathrm{Bias}_f(S)^2\le B(S)^2$. Define
+\[
+H(S):=\sum_{i\in S}\widetilde{w}_i^2,
+\qquad
+C:=\sigma^2+\mathbb{E}[\tau^2]>0.
+\]
+Then the worst-case expected MSE admits the bound
+\[
+\sup_{f\in\mathcal{F}}\mathbb{E}_{\mathcal{D}_n}[\mathrm{MSE}_f(S)]
+\le
+\mathbb{E}_{\mathcal{D}_n}\!\left[B(S)^2\right]
++
+C\,\mathbb{E}_{\mathcal{D}_n}\!\left[H(S)\right].
+\]
+This is the bias-variance tradeoff in our setting: prediction improves when the reduction in (worst-case) bias dominates any increase in variance due to weight concentration.
+
+\subsection{Uniform weights: clean minimax result}
+
+If $w_i=1$ for all $i$, then $\widetilde{w}_i=1/k$ on $S$ and $H(S)=\sum_{i\in S}(1/k^2)=1/k$ is constant across sets. Therefore the MSE upper bound reduces to
+\[
+\sup_{f\in\mathcal{F}}\mathbb{E}_{\mathcal{D}_n}[\mathrm{MSE}_f(S)]
+\;\le\;
+\mathbb{E}_{\mathcal{D}_n}\!\left[B(S)^2\right] + \frac{C}{k}.
+\]
+Since the variance term does not depend on $S$, minimizing the bound reduces to minimizing $B(S)$, and Lemma 1 implies the minimizer is $S_{\mathrm{MS}}$.
+
+\section{Relation to MSE for predicting the true effect $\alpha_T$}
+
+Because $\alpha_T=f(x_T)+\varepsilon_T$ with $\mathbb{E}[\varepsilon_T]=0$ and $\mathrm{Var}(\varepsilon_T)=\sigma^2$,
+\[
+\mathbb{E}\Big[\big(\widehat{\alpha}_T(S)-\alpha_T\big)^2\mid \mathcal{D}_n\Big]
+=
+\mathbb{E}\Big[\big(\widehat{\alpha}_T(S)-f(x_T)\big)^2\mid \mathcal{D}_n\Big]
++
+\sigma^2.
+\]
+So optimizing MSE for predicting $f(x_T)$ is equivalent to optimizing MSE for predicting $\alpha_T$, up to an additive constant.
+
+\section{Inverse-distance weights and when variance can dominate}
+
+Now assume inverse-distance weights:
+\[
+w_i=\frac{1}{d_{iT}},\qquad d_{iT}>0.
+\]
+Then for any $S$ with $|S|=k$,
+\[
+\sum_{i\in S}\widetilde{w}_i\,d_{iT}
+=
+\frac{k}{\sum_{i\in S}(1/d_{iT})},
+\qquad
+B(S)=L\cdot \frac{k}{\sum_{i\in S}(1/d_{iT})}.
+\]
+Hence
+\[
+B(S)^2=L^2\cdot \frac{k^2}{\Big(\sum_{i\in S}(1/d_{iT})\Big)^2}.
+\]
+Also,
+\[
+H(S)
+=
+\sum_{i\in S}\widetilde{w}_i^2
+=
+\frac{\sum_{i\in S}w_i^2}{\Big(\sum_{i\in S}w_i\Big)^2}.
+\]
+
+\subsection{A useful identity: $H(S)$ and the coefficient of variation of the weights}
+
+Let $\bar{w}_S=\frac{1}{k}\sum_{i\in S}w_i$ and $s_S^2=\frac{1}{k}\sum_{i\in S}(w_i-\bar{w}_S)^2$, and define
+\[
+\mathrm{CV}_S^2 := \frac{s_S^2}{\bar{w}_S^2}.
+\]
+Then
+\[
+\sum_{i\in S} w_i^2
+=
+k(s_S^2+\bar{w}_S^2),
+\]
+so
+\[
+H(S)
+=
+\frac{k(s_S^2+\bar{w}_S^2)}{(k\bar{w}_S)^2}
+=
+\frac{1+\mathrm{CV}_S^2}{k}.
+\]
+So, under inverse-distance weights, the variance term is directly controlled by $\mathrm{CV}_S^2$: more unbalanced weights (larger CV) means larger $H(S)$.
+
+\subsection{When does $S_{\mathrm{MS}}$ minimize the MSE upper bound?}
+
+The bound comparison between $S_{\mathrm{MS}}$ and another set $S_R$ reduces to checking when
+\[
+B(S_{\mathrm{MS}})^2 + C H(S_{\mathrm{MS}})
+\le
+B(S_R)^2 + C H(S_R).
+\]
+Equivalently,
+\[
+B(S_R)^2-B(S_{\mathrm{MS}})^2
+\ge
+C\big(H(S_{\mathrm{MS}})-H(S_R)\big).
+\]
+Plugging the inverse-distance expressions and $H(S)=(1+\mathrm{CV}_S^2)/k$, define
+\[
+A(S):=\sum_{i\in S}\frac{1}{d_{iT}},
+\qquad
+B(S)^2=L^2\frac{k^2}{A(S)^2}.
+\]
+Then the condition becomes
+\[
+L^2k^2\left(\frac{1}{A(S_R)^2}-\frac{1}{A(S_{\mathrm{MS}})^2}\right)
+\ge
+\frac{C}{k}\big(\mathrm{CV}_{S_{\mathrm{MS}}}^2-\mathrm{CV}_{S_R}^2\big).
+\]
+
+\paragraph{Easy case (variance not worse for nearest neighbors).}
+If $\mathrm{CV}_{S_{\mathrm{MS}}}^2\le \mathrm{CV}_{S_R}^2$, then the right-hand side is nonpositive. Meanwhile Lemma 1 implies $B(S_{\mathrm{MS}})\le B(S_R)$, so the left-hand side is nonnegative. Therefore the inequality holds automatically.
+
+\paragraph{Hard case (nearest neighbors have more concentrated weights).}
+If $\mathrm{CV}_{S_{\mathrm{MS}}}^2> \mathrm{CV}_{S_R}^2$, then we rearrange to obtain a sufficient condition on the signal-to-noise ratio $L^2/C$:
+\[
+L^2
+\ge
+\frac{C\big(\mathrm{CV}_{S_{\mathrm{MS}}}^2-\mathrm{CV}_{S_R}^2\big)}
+{k^3\left(\frac{1}{A(S_R)^2}-\frac{1}{A(S_{\mathrm{MS}})^2}\right)}.
+\]
+Define
+\[
+\Gamma(S_{\mathrm{MS}},S_R)
+:=
+\frac{\mathrm{CV}_{S_{\mathrm{MS}}}^2-\mathrm{CV}_{S_R}^2}
+{k^3\left(\frac{1}{A(S_R)^2}-\frac{1}{A(S_{\mathrm{MS}})^2}\right)}.
+\]
+Then the sufficient condition is
+\[
+\frac{L^2}{C}\ge \Gamma(S_{\mathrm{MS}},S_R).
+\]
+
+\paragraph{Interpretation}
+The ratio $L^2/C$ is a signal-to-noise quantity. The numerator $L^2$ measures how quickly the systematic component $f(x)$ can change with the distance $d(\cdot,\cdot)$: if small changes in popularity trajectories can induce meaningful changes in predicted impact (e.g. BP-data with edit distance), then $L$ is not tiny. The denominator
+\[
+C=\sigma^2+\mathbb{E}[\tau^2]
+\]
+aggregates two sources of uncertainty that popularity does \emph{not} explain: residual heterogeneity in true effects ($\sigma^2$ from $\varepsilon_i$) and estimation noise in observed effects ($\tau_i^2$ from $\eta_i$). Thus, when popularity explains most of the effect variation (small $\sigma^2$) and the effect estimates are reasonably precise (small $\mathbb{E}[\tau^2]$), the ratio $L^2/C$ becomes large. In that regime, the bias reduction from using the nearest neighbors dominates any variance inflation caused by weight concentration, so $S_{\mathrm{MS}}$ minimizes the MSE upper bound even if its weights are less balanced than those of some other subset.
+
+\section{The ``most balanced'' competitor set under inverse-distance weights}
+
+When inverse-distance weights are used, the variance proxy is $H(S)=(1+\mathrm{CV}_S^2)/k$, and $\mathrm{CV}_S^2$ depends on the unnormalized weights $w_i=1/d_{iT}$. To find the strongest competitor to $S_{\mathrm{MS}}$ in terms of variance, we want the subset $S$ that minimizes $\mathrm{CV}_S^2$ (equivalently minimizes $H(S)$).\\
+
+A useful structural fact is that, among all $k$-subsets, it is sufficient to restrict attention to contiguous blocks in the sorted list of distances when searching for the subset that minimizes $H(S)$ (or equivalently $\mathrm{CV}_S^2$). Specifically, within each class of subsets having the same minimal index, the contiguous block is $\prec$-minimal, and since $H$ is Schur-convex, it satisfies
+\[
+H(B_{j,k}) \le H(S)
+\quad \text{for all } S \in \mathcal S_{j,k}.
+\]
+Thus the contiguous block attains the minimum of $H(S)$ in that class (with equality possible when distance ties occur). Consequently, the global minimizer over all $k$-subsets must be attained by a contiguous block. We state this formally in Appendix~\ref{app:majorization}, since it relies on a separate majorization argument.\\
+
+\section{Practical workflow (empirical implementation)}
+
+Given real data, the framework is applied as follows:
+\begin{enumerate}
+    \item Choose $x_i$, the index/time series believed to drive most of $\alpha_i$ (e.g.\ popularity trajectory).
+    \item Choose a distance $d(\cdot,\cdot)$ (Fr\'echet/edit/combination) designed so that small distance implies similar impact.
+    \item Compute distances $d_{iT}$ and rank donors by similarity to the target.
+    \item Fix $k<n$.
+    \item \textbf{Uniform weights ($w_i=1$):} nearest neighbors $S_{\mathrm{MS}}$ minimize the worst-case bias bound and also minimize the MSE upper bound (since $H(S)=1/k$ is constant).
+    \item \textbf{Inverse-distance weights ($w_i=1/d_{iT}$):}
+    \begin{enumerate}
+        \item Compute $\mathrm{CV}_S^2$ for the relevant candidate subsets. By Appendix~\ref{app:majorization}, it suffices to compute $\mathrm{CV}_S^2$ across contiguous blocks in the sorted distance list (handling ties as discussed there).
+        \item If $\mathrm{CV}_{S_{\mathrm{MS}}}^2\le \mathrm{CV}_{S_R}^2$ for all relevant competitors $S_R$, then $S_{\mathrm{MS}}$ minimizes the MSE upper bound without further conditions.
+        \item Otherwise, compute $\Gamma(S_{\mathrm{MS}},S_R)$ for the strongest competitor(s), and argue that $L^2/C$ is plausibly large enough that $\frac{L^2}{C}\ge \Gamma(S_{\mathrm{MS}},S_R)$.
+    \end{enumerate}
+    \item Repeat across $k=2,\dots,n-1$ to see for which neighborhood sizes the nearest-neighbor set is supported by the bound.
+\end{enumerate}
+
+\section{Choosing the optimal $k$}
+
+\textbf{Stability-based selection.}
+An alternative practical approach is to choose the smallest $k$
+for which the prediction $\widehat{\alpha}_T(k)$ stabilizes as $k$
+increases. Concretely, one may examine the sequence
+$\widehat{\alpha}_T(2),\widehat{\alpha}_T(3),\dots$
+and select the smallest $k$ beyond which additional donors change the
+prediction only negligibly.
+
+This approach is particularly natural because the Lipschitz condition on $f$
+is local and implicitly assumes that the observed donors are governed by a
+common structural mapping $x \mapsto \alpha$. The eligibility criteria used
+to construct the donor pool are intended to restrict attention to
+collaborations for which this common mapping is plausible. The distance
+metric then refines similarity within this pool. Once a sufficiently rich
+local neighborhood has been included, further enlarging $k$ should not
+materially alter the estimate if the local approximation of $f$ is adequate.
+Stability of $\widehat{\alpha}_T(k)$ as $k$ increases therefore serves as an
+empirical diagnostic for remaining within the region where the local
+Lipschitz approximation is informative.
+
+\appendix
+\section{Majorization argument for ``most balanced'' blocks under inverse-distance weights}
+\label{app:majorization}
+
+This appendix formalizes the structural result used in the main text:
+when donors are ordered by distance from the target, then within each class
+of $k$-subsets having the same minimal index, the $\prec$-minimal normalized
+reciprocal-weight vector is achieved by the contiguous block
+$B_{j,k}=\{j,j+1,\dots,j+k-1\}$.\\
+
+Consequently, when minimizing $H(S)$ (or $\mathrm{CV}_S^2$) over all $k$-subsets,
+it is sufficient to restrict attention to contiguous blocks in the sorted
+distance list. While a non-contiguous subset may attain the same value as a
+contiguous block (for instance, when ties in distances produce identical
+normalized weight vectors), it can never achieve a strictly smaller value.
+
+\subsection{Setup and notation}
+
+Order donors by distance:
+\[
+d_{(1)} \le d_{(2)} \le \dots \le d_{(n)},
+\qquad
+u_{(i)}:=\frac{1}{d_{(i)}} \ \Rightarrow\ u_{(1)} \ge u_{(2)} \ge \dots \ge u_{(n)}.
+\]
+For a $k$-subset $S=\{i_1<\dots<i_k\}$ of $\{1,\dots,n\}$ define the unnormalized weight vector
+\[
+u(S):=\big(u_{(i_1)},\dots,u_{(i_k)}\big),
+\]
+and the normalized weights
+\[
+\widetilde{w}(S):=\frac{u(S)}{\sum_{\ell=1}^k u_{(i_\ell)}} \in \Delta_k,
+\qquad
+\Delta_k:=\Big\{z\in\mathbb{R}^k_{\ge 0}:\sum_{\ell=1}^k z_\ell=1\Big\}.
+\]
+Let $\widetilde{w}^{\downarrow}(S)$ denote the decreasing rearrangement of $\widetilde{w}(S)$.
+
+\subsection{Majorization background (Marshall--Olkin--Arnold)}
+
+We use standard results from Marshall, Olkin, and Arnold, \emph{Inequalities: Theory of Majorization and Its Applications}.
+
+\paragraph{T-transform characterization.}
+A vector $x\in\mathbb{R}^k$ is majorized by $y\in\mathbb{R}^k$, written $x\prec y$, if and only if $x$ can be obtained from $y$ by a finite sequence of T-transforms (also called Robin Hood transfers). Concretely, a T-transform replaces a pair $(y_p,y_q)$ by a convex combination:
+\[
+(y_p,y_q)\mapsto (a y_p+(1-a)y_q,\ (1-a)y_p+a y_q),
+\qquad a\in[0,1],
+\]
+leaving all other coordinates unchanged.
+
+\subsection{Gap-closing and contiguous blocks}
+
+Fix $j\in\{1,\dots,n-k+1\}$ and restrict attention to subsets whose minimum index is $j$:
+\[
+\mathcal{S}_{j,k}:=\{S\subseteq\{1,\dots,n\}:|S|=k,\ \min(S)=j\}.
+\]
+Let the contiguous block starting at $j$ be
+\[
+B_{j,k}:=\{j,j+1,\dots,j+k-1\}.
+\]
+
+\textbf{Lemma A.1 (gap closing).}
+If $S=\{i_1<\dots<i_k\}\in \mathcal{S}_{j,k}$ is not contiguous, then there exists $t$ such that $i_{t+1}\ge i_t+2$. Define the gap-closing move
+\[
+S' := (S\setminus\{i_{t+1}\})\cup\{i_{t+1}-1\}.
+\]
+Repeatedly applying gap-closing terminates after finitely many steps at $B_{j,k}$.\\
+
+\textbf{Lemma A.2 (one gap-closing move is a finite composition of T-transforms).}
+A single gap-closing move $S\to S'$ induces a transformation on normalized weights $\widetilde{w}(S)\mapsto \widetilde{w}(S')$ that can be represented as a finite composition of T-transforms on $\Delta_k$.
+
+\emph{Proof sketch.}
+The move replaces one element $u_{(i_{t+1})}$ by a larger element $u_{(i_{t+1}-1)}$ (since reciprocals are decreasing in the index). After renormalization, one coordinate increases and the others decrease by amounts that sum to the increase. This is exactly implementable via a finite sequence of pairwise Robin Hood transfers that move mass from the decreasing coordinates to the increasing coordinate, i.e.\ a finite composition of T-transforms. \hfill $\square$\\
+
+\textbf{Corollary A.3 (block is minimal within each fixed start).}
+Fix $k\in\{1,\dots,n\}$ and fix a starting index $j\in\{1,\dots,n-k+1\}$. 
+Let
+\[
+\mathcal{S}_{j,k}:=\{S\subseteq\{1,\dots,n\}:|S|=k,\ \min(S)=j\},
+\qquad
+B_{j,k}:=\{j,j+1,\dots,j+k-1\}.
+\]
+Then for every $S\in\mathcal{S}_{j,k}$,
+\[
+\widetilde w^{\downarrow}(B_{j,k}) \prec \widetilde w^{\downarrow}(S).
+\]
+In particular, for each fixed $j$ the contiguous block $B_{j,k}$ is a $\prec$-minimal element of
+$\{\widetilde w^{\downarrow}(S):S\in\mathcal{S}_{j,k}\}$.
+
+\paragraph{Remark}
+We do not claim that the blocks $\{B_{j,k}\}_{j=1}^{n-k+1}$ are comparable under $\prec$ across different $j$,
+nor that there is a unique $\prec$-minimal block when minimizing over all $k$-subsets.
+When distance ties occur, different starting indices can yield identical multisets of distances and hence identical
+normalized weight vectors, so multiple blocks may tie in any criterion based on $\widetilde w$ (e.g.\ $H(S)$ or $\mathrm{CV}^2_S$).
+
+\subsection{Schur-convexity link to $H(S)$ and $\mathrm{CV}_S^2$}
+
+Define
+\[
+H(S)=\sum_{i\in S}\widetilde{w}_i^2.
+\]
+Because $t\mapsto t^2$ is convex, the function $\phi(z)=\sum_{\ell=1}^k z_\ell^2$ is Schur-convex on $\Delta_k$. Hence
+\[
+x\prec y \quad \Rightarrow\quad \sum_{\ell=1}^k x_\ell^2 \le \sum_{\ell=1}^k y_\ell^2.
+\]
+Therefore, within the class $\mathcal{S}_{j,k}$, contiguous blocks minimize $H(S)$, and equivalently minimize $\mathrm{CV}_S^2$ because $H(S)=(1+\mathrm{CV}_S^2)/k$.
+
+\paragraph{Practical implication.}
+To find the strongest variance competitor to $S_{\mathrm{MS}}$ under
+inverse-distance weights, it is sufficient to search over contiguous
+blocks in the sorted distance list rather than over all $k$-subsets.
+Any non-contiguous subset can at best tie a contiguous block (for example,
+when ties in distances yield identical normalized weight vectors), but it
+can never achieve a strictly smaller value of $H(S)$ or $\mathrm{CV}_S^2$.
+
+\end{document}
