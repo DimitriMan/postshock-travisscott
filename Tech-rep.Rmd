@@ -1,0 +1,4395 @@
+---
+title: "Technical Report for *Model-agnostic post-shock forecasting of conditional means using historical donors*"
+author: "Dimitrios Mandravelis"
+date: "2026-11-22"
+output:
+  pdf_document:
+    citation_package: biblatex
+    keep_tex: true
+    latex_engine: xelatex
+geometry: top=0.5in, bottom=0.5in, left=0.5in, right=0.5in
+bibliography: references.bib
+header-includes: 
+  - \usepackage{float}
+  - \usepackage{xcolor}
+  - \defbibheading{bibliography}{}
+  - \usepackage{enumitem}
+  - \usepackage[font=small,labelfont=bf]{caption}
+  - \captionsetup{width=\linewidth}
+  - \usepackage{booktabs}
+  - \usepackage{multirow}
+  - \definecolor{mydarkgreen}{RGB}{173, 216, 230}
+  - \definecolor{mygold}{RGB}{255, 215, 0}
+  - \usepackage{etoolbox}
+  - \makeatletter
+  - \makeatother
+urlcolor: blue
+linkcolor: blue
+---
+
+This technical report documents the data and R code used to produce the empirical results in the accompanying paper. The paper describes the methodology, model specifications, and estimators. We show the code for each distinct procedure and omit repeated steps from the rendered report. The accompanying R Markdown (`tech-report.Rmd`) file contains the complete code.
+
+## Table of Contents
+\label{contents}
+
+1 [Data and model fitting](#Implementations)  
+\hspace*{1em}1.1 [Problem setup](#Problem-Setup)  
+\hspace*{2em}1.1.1 [Assumptions](#Assumptions)  
+\hspace*{1em}1.2 [Dataset construction](#Dataset-Construction)  
+\hspace*{1em}1.3 [Model fitting](#Fitting-the-Models)  
+\hspace*{2em}1.3.1 [Estimating donor shock effects](#Fitting-donors)  
+\hspace*{2em}1.3.2 [Unadjusted forecast](#Unadjusted-pred)  
+2 [Google Trends data](#Methodologies-for-the-Implementation)  
+\hspace*{1em}2.1 [Assumptions about popularity trajectories](#Assumtions-for-Similarity)  
+\hspace*{1em}2.2 [Construction of popularity trajectories](#pop-curves-construction)  
+3 [Similarity measures and the Zoom-Out transformation](#similarity-measures)  
+\hspace*{1em}3.1 [Fréchet distance (Methodologies A and B)](#Frechet-Distance)  
+\hspace*{1em}3.2 [Edit distance (Methodology C)](#Edit-Distance)  
+\hspace*{1em}3.3 [Zoom-Out transformation of popularity trajectories](#ZO)  
+\hspace*{1em}3.4 [Illustrating Fréchet and edit distances](#Illustration-of-Fr-and-Ed)  
+4 [Similarity specifications](#Exploring-Combinations-of-Similarity-Measures)  
+\hspace*{1em}4.1 [Trending profile similarity (TrendSim)](#3nd-Methodology-Big-Picture)  
+\hspace*{1em}4.2 [Sum of normalized Fréchet and edit distances on scaled data (Methodology D)](#4ish-Methodology)  
+\hspace*{1em}4.3 [Sum of normalized edit distances on raw and scaled data (Methodology E)](#5ish-Methodology)  
+\hspace*{1em}4.4 [Popularity profile similarity (PopSim)](#6-Methodology)  
+5 [Main results](#Results)  
+6 [Appendix A A: Additional analyses](#Supplement)  
+\hspace*{1em}6.1 [Popularity Similarity (PopSim) results](#popsim-results)  
+\hspace*{1em}6.2 [Multiverse analysis](#multiverse-analysis)  
+\hspace*{1em}6.3 [Ariana Grande as an alternative target](#Ari)  
+\hspace*{1em}6.4 [Signed prediction errors](#Signed-Prediction-Errors)  
+\hspace*{1em}6.5 [Random donor orderings](#Random-Donors)  
+\hspace*{1em}6.6 [Including Rihanna in the donor pool](#Rihanna)  
+\hspace*{1em}6.7 [Full-sample fitting window](#All-Year-Window)  
+\hspace*{1em}6.8 [Kylie Jenner as a target with a misspecified donor pool](#Kylie)  
+\hspace*{1em}6.9 [Investigation of AR(1) models](#Using-Ar-Models)  
+\hspace*{1em}6.10 [Excluding Kanye West from the most restrictive donor pool](#Kanye)  
+7 [Appendix B: Sources of collaboration dates](#Appendix A)  
+8 [References](#refs)
+
+\newpage
+
+## 1 Data and model fitting {#Implementations}
+
+### 1.1 Problem Setup {#Problem-Setup}
+
+In our analysis, we focus on predicting Nike’s quarterly revenue growth following a collaboration with a famous individual. Assume that Nike has a list of potential collaborators. For simplicity, our example considers only Travis Scott. We are interested in predicting the shock effect of Nike’s collaboration with Travis Scott, who released his shoes with Nike in December 2017. To illustrate how Nike could use the framework in real time, we assume it makes the signing decision at the end of October 2017, roughly two months before the December release. We assume that by then, Nike and Travis Scott have already discussed the deal and agreed on the overall design, leaving time to finalize design details, complete production, and coordinate the release. At the assumed signing date, Nike could use the information then available to estimate each candidate’s shock effect and rank the candidates by those estimates, thereby identifying the celebrity with the largest expected effect on Nike’s quarterly revenue growth. Because the baseline forecast is common to all candidates for the same release quarter, Nike can rank them without it. Once the baseline forecast is available, Nike can use it together with the selected collaborator’s estimated shock effect to predict quarterly revenue growth.
+
+We construct the donor pool in two steps. First, we select the companies. We then identify the athletes, singers, and other individuals who collaborated with them. We include past collaborators of Nike and of sports apparel companies comparable to Nike. Since Nike is among the world’s most popular brands, we focused on the 10 largest sports apparel companies globally and identified five that are similar to Nike in terms of price range and product variety (Adidas, Under Armour, Puma, Asics, and Reebok). Asics, however, has mostly collaborated with designers and fashion brands\footnote{Asics is known for collaborating with clothing designers, brands, and boutiques. On July 21, 2015, the singer Chris Brown announced a sneaker collaboration with Asics on Instagram \parencite{yeung2015chris}. However, we found little public information about a joint collection, so it is unclear whether it was ever released. Asics also collaborated with the rapper Wale and the shoe retailer VILLA \parencite{kim2015wale}, but the collaboration appears to have been a retailer-driven project with Wale’s branding. It is unclear whether he had full design control.}. The only potential Asics donor we identified was Ghostface Killah, whose collaboration with the company was released in November 2017 [@stockx2017pretty_toney]. This release fell after the assumed October signing date, so we excluded it. For Reebok, we could not obtain the revenue data needed for our analysis after its acquisition and delisting [@reebok2025]. Therefore, our donor pool consists of collaborators who worked with Nike, Adidas, Under Armour, or Puma.
+
+We select celebrities whose collaborations occurred from January 2014 through October 2017. Fast-fashion business models are characterized by rapid trend turnover, constant novelty, and short product cycles, as firms frequently release new collections [@centobelli2022slowing]. Because fashion dynamics evolve over months rather than years, collaborations further apart in time are likely to reflect different market conditions, while a substantially shorter window would yield too few comparable donors. The selected window therefore provides a balance between including enough donors and capturing broadly similar fashion trends.
+
+Our donors are listed below, with the corresponding product release dates in parentheses.\footnote{We obtained collaboration dates from public sources. Hypebeast reported Travis Scott’s product release, Business Insider reported the release of Kanye West’s “Red October,” GQ reported the release of The Weeknd’s Puma “Parallel,” and a company press release and industry coverage documented Tom Brady’s Under Armour partnership. Full citations are provided in the Appendix A A.}
+
+- Nike: Kanye West (Feb 2014), Drake (Sep 2015), Russell Wilson (Nov 2016)
+- Adidas: Pusha T. (Dec 2014), Rita Ora (Aug 2014), Damian Lillard (Feb 2015)
+- Puma: The Weeknd (Aug 2017), Rihanna (Sep 2015)
+- Under Armour (UA): Dwayne Johnson (Apr 2017), Tom Brady (Aug 2017), Stephen Curry (Feb 2015)
+
+The Puma dataset contains missing values for 2011. Because Rihanna’s pre-release period includes this year, these gaps would substantially shorten the series available for model fitting. To avoid introducing instability from this reduced sample, we exclude Rihanna from the main analysis, while reporting results that include her in the Appendix A.
+
+Within the initial pool, we examine restrictions to collaborators with the target's occupation and exclusions of those whose popularity is exceptionally high relative to the target. These refinements aim to remove donors for whom comparable shock effects may be less plausible despite their initial eligibility. Thus, we consider three configurations of the above constructed donor pool. The first is the full donor pool, the second is the donor pool with only singers, and the third is the donor pool with only singers but excluding donor who we consider exceptionaly popular compared to Travis Scott.
+
+Starting with the full donor pool, we consider two successive refinements based on occupation and popularity. These refinements aim to exclude otherwise eligible donors who may be less comparable to Travis Scott in occupation or popularity. The first includes all eligible donors. The second retains only singers to match Travis Scott’s occupation. The third further excludes Drake, whom we consider exceptionally popular\footnote{\textit{Exceptionally popular} refers to artists who meet additional popularity criteria, such as having a very high number of views on their most-watched video clip. These criteria are based on our intuition and have not been formally analyzed.} relative to Travis Scott.
+
+With our donor pool and release dates established, we next outline the assumptions underlying our implementation before describing how we fit the models.
+
+\hyperref[contents]{[Back to Contents]}
+
+### 1.1.1 Assumptions  {#Assumptions}
+
+1. We estimate parameters using a relatively long but recent fitting window of quarterly revenue data, up to four years prior to each donor’s collaboration, to capture the firm’s current fashion trends, market behavior, and economic conditions. In the presence of structural changes, including older observations from different regimes can bias parameter estimates and weaken identification of the shock effect [@bai2003computation; @hansen2001structural]. This is especially relevant in the apparel industry, where consumer tastes can shift quickly and demand can be volatile [@cachon2011value; @thomassey2013sales]. Restricting the estimation window to recent data is intended to improve model validity by reflecting the prevailing environment while excluding outdated information that could dilute the measured impact of a collaboration.
+
+1. It is possible for a company to collaborate with two different celebrities whose effects are recorded in the same quarter. This can occur if both collaborations take place within that quarter, or if one happens near the end of a quarter and the other in the following quarter. In the latter case, the effect of the first collaboration may still be reflected in the following quarter, causing the two shock effects to overlap in the recorded data. For example, Travis Scott released his shoes in December 2017 and Kendrick Lamar in January 2018 [@nike2018kendrick]. As a result, the quarter ending in February 2018 (December 2017-February 2018) includes both collaborations and thus reflects their combined effects. In our analysis, we attribute the observed shock in that quarter primarily to the first celebrity collaborator, Travis Scott, because his product was available to the public for a longer portion of the quarter. We discuss the implications of this overlap for interpreting the forecast error in the Appendix A.
+
+1. For implementation, we treat the decision date as two months before the product release date, as discussed in Section 1.1. This assumption implies two additional constraints on the similarity measures, which we discuss in the Section 2.1.
+
+1. Some donors, such as Kylie Jenner, collaborated with brands late in a fiscal quarter. For example, Kylie’s collaboration with Adidas launched in March 2019 [@hypebae2019kylie], which was the final month of that quarter. We assign the shock indicator to the quarter ending in March 2019, even though some of the collaboration’s effect may carry over into the following quarter.
+
+1. Some donors may have multiple collaboration dates. In our analysis, we consider only the date of their first collaboration, as the shock estimator is intended to predict the impact of a new partnership with the target collaborator. However, if the donor’s first collaboration falls outside the eligibility window defined for the target, we instead use the donor’s most recent collaboration, provided it occurred within that window.
+
+\hyperref[contents]{[Back to Contents]}
+
+### 1.2 Dataset Construction  {#Dataset-Construction}  
+
+First, we load the datasets for Nike, Adidas, Puma, and Under Armour. Since the valuation tables retrieved from @yahoo_finance_2024 do not report quarterly revenue directly, we derive it for each company by dividing enterprise value by the EV-to-revenue ratio. After obtaining quarterly revenues, we calculate the percentage change from quarter to quarter. The function `data.con.function` performs both calculations separately for each company.
+
+We use R version 4.5.2 (2025-10-31).
+
+```{r, message=FALSE,warning=FALSE}
+library(tseries) #0.10.55
+library(quantmod) #0.4.25
+library(msos)#1.2.0
+library(tikzDevice)#0.12.6
+library(xtable)#1.8.4
+library(TSstudio)#0.1.7
+library(astsa)#2.1
+library(LSTS)#2.1
+library(SimilarityMeasures)#1.4
+library(gridExtra)#2.3
+library(knitr)#1.40
+library(kableExtra)#1.4.0
+library(gridExtra)#2.3
+library(ggplot2)#3.3.6
+library(patchwork)#1.3.0
+library(grid)#4.2.1
+library(tidyverse) #2.0.0
+library(dplyr) #1.2.0
+
+source("All_functions_for_empirical_app.R")
+
+##################### NIKE
+nike<-read.csv("NKE_quarterly_valuation_measures.csv",header = TRUE)
+nike1<-nike[,-c(1,2)]
+Nike.f<-data.con.function(nike1)
+
+################### ADIDAS
+adidas<-read.csv("ADDDF_quarterly_valuation_measures.csv",header = TRUE)
+adidas1<-adidas[,-c(1,2)]
+Adidas.f<-data.con.function(adidas1)
+
+################### PUMA
+puma<-read.csv("PMMAF_quarterly_valuation_measures.csv",header = TRUE)
+puma1<-puma[,-c(1,2)]
+puma.f<-data.con.function(puma1)
+
+################### UNDER ARMOUR
+ua<-read.csv("UAA_quarterly_valuation_measures.csv",header = TRUE)
+ua1<-ua[,-c(1,2)]
+ua.f<-data.con.function(ua1)
+```
+
+The quarterly percentage change in revenue and the corresponding quarter dates, stored in the `percentage` and `date` columns, are the only variables required for the subsequent processing steps. Therefore, we remove all remaining columns.
+
+For each quarter, we set `Y` equal to the value of `percentage` in the following quarter.
+
+```{r,message=FALSE,cache=TRUE}
+Nike.f<-Nike.f[,c(1,ncol(Nike.f))] 
+Adidas.f<-Adidas.f[,c(1,ncol(Adidas.f))] 
+puma.f<-puma.f[,c(1,ncol(puma.f))] 
+ua.f<-ua.f[,c(1,ncol(ua.f))] 
+
+Nike.final<-data.con.function3(Nike.f) 
+Adidas.final<-data.con.function3(Adidas.f) 
+Puma.final<-data.con.function3(puma.f) 
+Ua.final<-data.con.function3(ua.f) 
+
+```
+
+We exclude the last row from the Nike, Adidas, Puma, and Under Armour datasets because it represents the earliest quarter in each dataset, for which no preceding quarter is available to calculate revenue growth.
+
+For the Travis Scott application, we fit the baseline model using Nike’s revenue growth through the quarter ending in November 2017, immediately before the December release. In Appendix A, we also consider Kylie Jenner’s March 2019 collaboration with Adidas. Across the two applications, we retain observations through May 2019 for Nike and June 2019 for Adidas, Puma, and Under Armour.
+
+```{r,message=FALSE,cache=TRUE}
+Nike.final<-Nike.final[-nrow(Nike.final),] 
+Adidas.final<-Adidas.final[-nrow(Adidas.final),] 
+Puma.final<-Puma.final[-nrow(Puma.final),] 
+Ua.final<-Ua.final[-nrow(Ua.final),] 
+
+Nike.final<-Nike.final[which(Nike.final$date=="05.31.2019"):nrow(Nike.final),]
+Adidas.final<-Adidas.final[which(Adidas.final$date=="06.30.2019"):nrow(Adidas.final),]
+Puma.final<-Puma.final[which(Puma.final$date=="06.30.2019"):nrow(Puma.final),]
+Ua.final<-Ua.final[which(Ua.final$date=="06.30.2019"):nrow(Ua.final),]
+
+############################ Final Datasets
+head(Nike.final)
+head(Adidas.final)
+head(Puma.final)
+head(Ua.final)
+```
+
+In `Nike.final`, the first row is dated May 31, 2019. Its percentage value of $0.060$ indicates that Nike’s revenue increased by $6.0\%$ from the quarter ending February 28 to the quarter ending May 31. The response variable `Y` gives revenue growth for the following quarter. In the same row, `Y` is $0.047$, corresponding to a $4.7\%$ increase from the quarter ending May 31 to the quarter ending August 31, 2019.
+
+Note that Nike defines its fiscal quarters differently from the other companies. Nike’s quarters close in February, May, August and November, whereas the other companies’ quarters close in March, June, September and December.
+
+\hyperref[contents]{[Back to Contents]}
+
+### 1.3 Model fitting  {#Fitting-the-Models}
+
+We use Reg-SARIMA models to estimate each donor’s shock effect, using up to four years of data prior to the donor’s signing date to establish the pre-shock dynamics. We illustrate the fitting procedure for Drake and apply the same procedure to the other donors.
+
+### 1.3.1 Estimating donor shock effects {#Fitting-donors}
+
+Drake released his shoe collaboration with Nike in September 2015. We fit the model to quarterly revenue growth for the quarters ending November 30, 2011, through November 30, 2015. The final quarter includes the September release.
+
+We set the intervention indicator `start_day` to one in the row dated August 31, 2015, and to zero in all other rows. Because `Y` records the following quarter’s revenue growth, the August row pairs the indicator with the response for the quarter ending November 30, 2015. Since we repeat this procedure for every donor, we use the `function data.for.fitting` to perform these transformations and return the dataset as an `xts` object for use with the `sarima` function from the `astsa` package.
+
+```{r,results='asis',cache=TRUE}
+ts.fit.Drake<-data.for.fitting(data=Nike.final, #drop date Sep 2015 // effect in Nov 2015
+                               from.date="08.31.2015",
+                               to.date="08.31.2011")
+```
+
+Thus, the dataset used to fit the Reg-SARIMA model for Drake is shown below.
+
+```{r,echo=FALSE,results='asis'}
+tbl.1 <- as.data.frame(ts.fit.Drake)
+tbl.1$percentage<-as.numeric(tbl.1$percentage)
+tbl.1$Y<-as.numeric(tbl.1$Y)
+tbl.1$start_day<-as.numeric(tbl.1$start_day)
+
+raw_headers <- c("date", "percentage", "Y", "start\\_day")
+centered_headers <- raw_headers
+center_cols <- c(2,3,4)
+centered_headers[center_cols] <- paste0("\\multicolumn{1}{c}{", centered_headers[center_cols], "}")
+
+latex.tabular.1 <- kable(
+  tbl.1,
+  format    = "latex",
+  booktabs  = TRUE,
+  row.names = FALSE,
+  linesep   = "",
+  col.names = centered_headers,
+  align     = c("l", "r", "r", "r"),  
+  escape    = FALSE 
+)
+cat("
+\\begin{table}[h!]
+\\centering
+", latex.tabular.1, "
+\\caption{Dataset used to fit the model for Drake.}
+\\end{table}
+")
+```
+
+For the quarterly revenue data, we fix the seasonal period at $S=4$ and select the six Reg-SARIMA orders $(p,d,q)$ and $(P,D,Q)$ during model selection. We include candidates with $D=0$ to allow for models without seasonal differencing.
+
+```{r, fig.height=3.5 ,fig.cap="Quarterly revenue in percentage increase of Nike, Adidas, Puma and Under Armour", echo=FALSE, fig.pos="H"}
+theme.revenue <- theme_bw(base_size = 13) +
+  theme(
+    plot.subtitle = element_text(face = "plain",size = 13,hjust = 0.5),
+    axis.title.x = element_text(size = 11,face = "plain",margin = margin(t = 8)),
+    axis.title.y = element_text(size = 11,face = "plain",margin = margin(r = 5)),
+    axis.text.x = element_text(size = 9.5),
+    axis.text.y = element_text(size = 9.5),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black",fill = NA,linewidth = 0.5),
+    plot.margin = margin(t = 8,r = 8,b = 8,l = 8)
+  )
+
+p1 <- ggplot(
+  Nike.final,
+  aes(x = as.Date(date, "%m.%d.%Y"),
+      y = percentage)
+) +
+  geom_line(
+    linewidth = 0.6
+  ) +
+  labs(
+    x = NULL,
+    y = "% Increase",
+    subtitle = "Nike"
+  ) +
+  theme.revenue
+
+p2 <- ggplot(
+  Adidas.final,
+  aes(x = as.Date(date, "%m.%d.%Y"),
+      y = percentage)
+) +
+  geom_line(
+    linewidth = 0.6
+  ) +
+  labs(
+    x = NULL,
+    y = NULL,
+    subtitle = "Adidas"
+  ) +
+  theme.revenue
+
+p3 <- ggplot(
+  Puma.final,
+  aes(x = as.Date(date, "%m.%d.%Y"),
+      y = percentage)
+) +
+  geom_line(
+    linewidth = 0.6
+  ) +
+  labs(
+    x = "Date",
+    y = "% Increase",
+    subtitle = "Puma"
+  ) +
+  theme.revenue
+
+p4 <- ggplot(
+  Ua.final,
+  aes(x = as.Date(date, "%m.%d.%Y"),
+      y = percentage)
+) +
+  geom_line(
+    linewidth = 0.6
+  ) +
+  labs(
+    x = "Date",
+    y = NULL,
+    subtitle = "Under Armour"
+  ) +
+  theme.revenue
+
+final_plot <- (
+  (p1 | p2) / (p3 | p4)
+) +
+  plot_layout(
+    axis_titles = "collect"
+  )
+
+print(final_plot)
+```
+
+With both endpoints included, the four-year fitting window contains 17 quarterly observations when the data are complete.\footnote{Rihanna’s fitting window contains fewer observations because Puma’s 2011 revenue data are missing.} Given the small sample size, we impose upper bounds on the SARIMA orders to reduce the risk of overfitting. We restrict the seasonal autoregressive and moving-average orders to $P,Q \leq 2$ and the nonseasonal autoregressive and moving-average orders to $p,q \leq 3$. We also restrict the nonseasonal differencing order to $d \leq 1$.
+
+For each donor, we include the intervention indicator in every candidate model, regardless of the statistical significance of its estimated coefficient.
+
+The function `grid.search.sarima` fits candidate Reg-SARIMA models over the specified order ranges. For Drake, we pass the response `Y`, the dataset returned by `data.for.fitting`, and the name of the intervention indicator (`start_day`). For each fit that produces no errors or warnings, the function records the model orders and the corresponding AIC, BIC, and AICc values. As discussed by @zhang2023, AIC achieves the minimax rate for prediction in parametric regression settings. Because our fitting window contains relatively few observations, we use the small-sample correction, AICc, and return the fits in increasing order of this criterion.
+
+We then retain only models satisfying $p+q+P+Q \leq 4$ to limit the total number of autoregressive and moving-average terms. 
+
+The first few rows of the filtered results for Drake are shown below.
+
+```{r,cache=TRUE}
+results.Drake <- grid.search.sarima(ts.fit.Drake$Y, ts.fit.Drake,xreg_names="start_day") 
+results.Drake.restricted<-results.Drake[
+  which(results.Drake$p+results.Drake$q+results.Drake$P+results.Drake$Q<=4),] 
+head(results.Drake.restricted)
+```
+
+For Drake, we pass the three candidates with the smallest AICc values to `auto.fit`. The function applies the Ljung-Box test to the residuals at lags $1$ through $12$ and requires all $12$ $p$-values to exceed $0.05$. It also requires all residual ACF and PACF values at the nonzero lags examined to fall within the approximate $95\%$ bounds, $\pm 1.96/\sqrt{n}$, where $n$ is the number of residuals. Finally, it checks that the seasonal and nonseasonal autoregressive components satisfy the stationarity conditions and that the corresponding moving-average components satisfy the invertibility conditions. The function returns the candidates that pass all checks, along with their estimated shock effects. We generally select the model with the smallest AICc among those that pass the diagnostics. For Drake, we make the following exception.
+
+```{r,cache=TRUE}
+auto.fit(dataset=ts.fit.Drake,data=results.Drake.restricted[1:3,]) 
+```
+
+For Drake, the model with the smallest AICc ($-3.974817$) has all order parameters equal to zero except for $D=1$. We consider this specification unusual and arguably implausible. The second-ranked model is a seasonal MA(1) model with first-order seasonal differencing. Its estimated shock effect is approximately $-0.011$, close to the estimate of $-0.012$ from the lowest-AICc model. We therefore select the second model in the table as the more credible option.
+
+We also examine the reported parameter standard errors and the estimated residual variance, $\hat{\sigma}^2$. If a fit yields a zero standard error for one or more parameters or an effectively zero residual variance, we discard that fit and consider the next candidate in AICc order. For Damian Lillard, we discarded the lowest-AICc model because its estimated residual variance was effectively zero.
+
+The selected model for Drake is shown below.
+
+```{r, results='hide',cache=TRUE}
+model.Drake<-sarima(as.numeric(ts.fit.Drake$Y),0, 0, 0, 0, 1, 1, 4, # AICc = -3.794264
+                    xreg=ts.fit.Drake[,c(4)], details = FALSE)
+Drake.effect2<-model.Drake$t.table[nrow(model.Drake$t.table),1:2] # -0.011 // 0.0272
+```
+
+We follow the same fitting and model-selection procedure for each donor, so we omit the corresponding code for the remaining donors.
+
+We exclude Rihanna from the main analysis but include her in the Appendix A. Because the code retains an entry for every donor, we set Rihanna’s estimated shock effect to `NA` for the main analysis.
+
+```{r, cache=TRUE,echo=FALSE}
+ts.fit.Kanye<-data.for.fitting(data=Nike.final, #drop date Feb 2014 // effect Nov 2014
+                               from.date="11.30.2013",
+                               to.date="11.30.2009")
+ts.fit.Russell<-data.for.fitting(data=Nike.final, #drop date Nov 2016 // effect Nov 2016 
+                                 from.date="08.31.2016",
+                                 to.date="08.31.2012")
+ts.fit.Pusha<-data.for.fitting(data=Adidas.final, #drop date Dec 2014 // effect Dec 2014
+                               from.date="09.30.2014",
+                               to.date="09.30.2010")
+ts.fit.Damian<-data.for.fitting(data=Adidas.final, #drop date Feb 2015 // effect Mar 2015
+                                from.date="12.31.2014",
+                                to.date="12.31.2010") 
+ts.fit.Rita<-data.for.fitting(data=Adidas.final, #drop date Aug 2014 // effect Sep 2014
+                              from.date="06.30.2014",
+                              to.date="06.30.2010")  
+ts.fit.Weeknd<-data.for.fitting(data=Puma.final, #drop date Aug 2017 // effect Sep 2017
+                                from.date="06.30.2017",
+                                to.date="06.30.2013")
+ts.fit.Rihanna<-data.for.fitting(data=Puma.final, #drop date Sep 2015 // effect Sep 2015
+                                 from.date="06.30.2015",
+                                 to.date="12.31.2012") #no 2011 data
+ts.fit.Dwayne<-data.for.fitting(data=Ua.final, #drop date Apr 2017 // effect Jun 2017
+                                from.date="03.31.2017",
+                                to.date="03.31.2013")
+ts.fit.Tom<-data.for.fitting(data=Ua.final,    #drop date Aug 2017 // effect Sep 2017
+                             from.date="06.30.2017",
+                             to.date="06.30.2013")
+ts.fit.Stephen<-data.for.fitting(data=Ua.final, #drop date Feb 2015 // effect Mar 2015
+                                 from.date="12.31.2014",
+                                 to.date="12.31.2010")
+```
+```{r,results='hide',cache=TRUE, echo=FALSE}
+#### Kanye: Feb 2014 Nike => 02.28.2014 quarter ####
+results.Kanye<-grid.search.sarima(ts.fit.Kanye$Y, ts.fit.Kanye,xreg_names="start_day")
+results.Kanye.restricted<-results.Kanye[which(results.Kanye$p+results.Kanye$q+
+                                                results.Kanye$P+results.Kanye$Q<=4),]
+
+auto.fit(dataset=ts.fit.Kanye,data=results.Kanye.restricted[1:3,]) 
+
+model.kanye<-sarima(as.numeric(ts.fit.Kanye$Y),0, 0, 1, 2, 1, 0, 4, # AICc = -2.603297
+                    xreg=ts.fit.Kanye[,c(4)], details = FALSE)
+
+Kanye.effect2<-model.kanye$t.table[nrow(model.kanye$t.table),1:2] ## 0.0307 // 0.0143
+
+#### Russell Wilson: Nov 2016 Nike => 11.30.2016 quarter ####  
+results.Russell<-grid.search.sarima(ts.fit.Russell$Y, ts.fit.Russell,xreg_names="start_day")
+results.Russell.restricted<-results.Russell[which(results.Russell$p+results.Russell$q+
+                                                results.Russell$P+results.Russell$Q<=4),] 
+
+auto.fit(dataset=ts.fit.Russell,data=results.Russell.restricted[1:3,]) 
+
+model.Russell<-sarima(as.numeric(ts.fit.Russell$Y),0, 0, 0, 2, 1, 0, 4 , #AICc=-4.137815
+                      xreg=ts.fit.Russell[,c(4)],details=FALSE)
+
+Russel.W.effect2<-model.Russell$t.table[nrow(model.Russell$t.table),1:2] ## -0.0124 // 0.0112
+
+#### Pusha T: Dec 2014 ADIDAS => 02.28.2015 quarter ####  
+results.Pusha<-grid.search.sarima(ts.fit.Pusha$Y, ts.fit.Pusha,xreg_names="start_day")
+results.Pusha.restricted<-results.Pusha[which(results.Pusha$p+results.Pusha$q+
+                                                results.Pusha$P+results.Pusha$Q<=4),] 
+
+auto.fit(dataset=ts.fit.Pusha,data=results.Pusha.restricted[1:3,]) 
+
+model.Pusha<-sarima(as.numeric(ts.fit.Pusha$Y),0, 0, 2, 0, 1, 0, 4 , # AICc = -3.184249
+                    xreg=ts.fit.Pusha[,c(4)], details = FALSE)
+
+Pusha.T.effect2<-model.Pusha$t.table[nrow(model.Pusha$t.table),1:2] ## 0.0054 // 0.0305
+
+#### Damian Lillard: Feb 2015 Adidas => 03.31.2015 quarter ####
+results.Damian<-grid.search.sarima(ts.fit.Damian$Y, ts.fit.Damian,xreg_names="start_day")
+results.Damian.restricted<-results.Damian[which(results.Damian$p+results.Damian$q+
+                                                  results.Damian$P+results.Damian$Q<=4),]
+
+auto.fit(dataset=ts.fit.Damian,data=results.Damian.restricted[1:3,]) 
+
+sarima(as.numeric(ts.fit.Damian$Y),1, 1, 1, 2, 1, 0, 4,#AICc=-8.396953
+                     xreg=ts.fit.Damian[,c(4)],details = FALSE)
+
+model.Damian<-sarima(as.numeric(ts.fit.Damian$Y),0, 0, 2, 0, 1, 0, 4  ,#AICc=-3.182215
+                     xreg=ts.fit.Damian[,c(4)],details = FALSE)
+
+Damian.L.effect2<-model.Damian$t.table[nrow(model.Damian$t.table),1:2] ## 0.0154 // 0.0315
+
+#### Rita Ora: Aug 2014 Adidas => 09.30.2014 quarter ####  
+results.Rita<-grid.search.sarima(ts.fit.Rita$Y, ts.fit.Rita,xreg_names="start_day")
+results.Rita.restricted<-results.Rita[which(results.Rita$p+results.Rita$q+
+                                              results.Rita$P+results.Rita$Q<=4),]
+
+auto.fit(dataset=ts.fit.Rita,data=results.Rita.restricted[1:3,])
+
+model.Rita<-sarima(as.numeric(ts.fit.Rita$Y),0, 0, 2, 0, 1, 0, 4 , # AICc = -3.245046 
+                   xreg=ts.fit.Rita[,c(4)],details = FALSE)
+
+Rita.O.effect2<-model.Rita$t.table[nrow(model.Rita$t.table),1:2] ## 0.0293 // 0.0294
+
+#### Weeknd: Aug 2017 Puma => 09.30.2017 quarter ####  
+results.Weeknd<-grid.search.sarima(ts.fit.Weeknd$Y, ts.fit.Weeknd,xreg_names="start_day")
+results.Weeknd.restricted<-results.Weeknd[which(results.Weeknd$p+results.Weeknd$q+
+                                                  results.Weeknd$P+results.Weeknd$Q<=4),]
+
+auto.fit(dataset=ts.fit.Weeknd,data=results.Weeknd.restricted[1:3,]) 
+
+model.Weeknd<-sarima(as.numeric(ts.fit.Weeknd$Y),1, 0, 0, 1, 1, 0, 4, #AICc = -2.432968
+                     xreg=ts.fit.Weeknd[,c(4)],details=FALSE)
+
+Weeknd.effect2<-model.Weeknd$t.table[nrow(model.Weeknd$t.table),1:2] #-0.0151 // 0.0397
+
+#### Rihanna: Sep 2015 Puma => 09.30.2015 quarter ####  
+
+Rihanna.effect2<-c(NA,NA)
+                                                                      
+#### Dwayne Johnson: Apr 2017 UA => 06.30.2017 quarter ####  
+results.Dwayne<-grid.search.sarima(ts.fit.Dwayne$Y, ts.fit.Dwayne,xreg_names="start_day")
+results.Dwayne.restricted<-results.Dwayne[which(results.Dwayne$p+results.Dwayne$q+
+                                                  results.Dwayne$P+results.Dwayne$Q<=4),]
+
+auto.fit(dataset=ts.fit.Dwayne,data=results.Dwayne.restricted[1:3,]) 
+
+model.Dwayne<-sarima(as.numeric(ts.fit.Dwayne$Y),0, 0, 2, 0, 1, 0, 4 , #AICc = -3.519829
+                     xreg=ts.fit.Dwayne[,c(4)],details=FALSE)
+
+Dwayne.J.effect2<-model.Dwayne$t.table[nrow(model.Dwayne$t.table),1:2] ## 0.0562 // 0.0266
+                                                                    
+#### Tom Brady: Aug 2017 UA => 09.30.2017 quarter ####  
+results.Tom<-grid.search.sarima(ts.fit.Tom$Y, ts.fit.Tom,xreg_names="start_day")
+results.Tom.restricted<-results.Tom[which(results.Tom$p+results.Tom$q+
+                                            results.Tom$P+results.Tom$Q<=4),] 
+
+auto.fit(dataset=ts.fit.Tom,data=results.Tom.restricted[1:3,]) 
+
+model.Tom<-sarima(as.numeric(ts.fit.Tom$Y),0, 0, 2, 0, 1, 0, 4, # AICc = -3.327344
+                  xreg=ts.fit.Tom[,c(4)],details=FALSE)
+
+Tom.B.effect2<-model.Tom$t.table[nrow(model.Tom$t.table),1:2] ## -0.2215 // 0.0430
+
+#### Stephen Curry: Feb 2015 UA => 03.31.2015 quarter ####  
+results.Stephen<-grid.search.sarima(ts.fit.Stephen$Y, ts.fit.Stephen,xreg_names="start_day")
+results.Stephen.restricted<-results.Stephen[which(results.Stephen$p+results.Stephen$q+
+                                                results.Stephen$P+results.Stephen$Q<=4),]
+
+auto.fit(dataset=ts.fit.Stephen,data=results.Stephen[1:3,]) 
+
+model.Stephen<-sarima(as.numeric(ts.fit.Stephen$Y),1, 0, 0, 0, 1, 0, 4 , # AICc = -3.157888
+                      xreg=ts.fit.Stephen[,c(4)],details=FALSE) 
+
+Stephen.C.effect2<-model.Stephen$t.table[nrow(model.Stephen$t.table),1:2] #-0.0395 0.0380
+```
+
+For each donor, we extract the estimated coefficient of the intervention indicator from the selected model. We collect these donor-specific shock estimates in the dataset shown below and use them later to compute the target’s shock estimators.
+
+```{r, cache=TRUE, echo=FALSE}
+##### Shock effect table #############
+estimates2 <- rbind(Kanye.effect2, Drake.effect2, Russel.W.effect2,Pusha.T.effect2,
+                   Damian.L.effect2,Rita.O.effect2,Weeknd.effect2,Rihanna.effect2,
+                   Dwayne.J.effect2,Tom.B.effect2,Stephen.C.effect2)
+estimates2[, 2] <- estimates2[, 2] ^ 2
+colnames(estimates2) <- c("alpha_hat", "var")
+rownames(estimates2) <- c("Kanye","Drake","Russel W.","Pusha T.",
+                         "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                         "Tom B.","Stephen C.")
+
+##### 
+estimates.full <- estimates2
+donor.names<-c("Kanye","Drake","Russell W.","Pusha T.",
+                "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                "Tom B.","Stephen C.")
+estimates.full<-data.frame(name=donor.names,estimates.full)
+estimates.full$company<-c("Nike","Nike","Nike","Adidas",
+                          "Adidas","Adidas","Puma","Puma","UA","UA","UA")
+estimates.full$name <- c("Kanye","Drake","Russell W.","Pusha T.",
+                         "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                         "Tom B.","Stephen C.")
+estimates.full$date<-c("11.30.2013","08.31.2015","08.31.2016","09.30.2014",
+                       "12.31.2014","06.30.2014","06.30.2017","06.30.2015",
+                       "03.31.2017","06.30.2017","12.31.2014")
+
+rownames(estimates.full)<-estimates.full$name
+estimates.full$job<-c("singer","singer", "athlete", "singer",
+                      "athlete", "singer",
+                      "singer","singer",
+                      "actor", "athlete", "athlete")
+```
+```{r,echo=FALSE,results='asis'}
+tbl.2 <- estimates.full[rownames(estimates.full) != "Rihanna",]
+raw_headers <- c("donor", "$\\hat{\\alpha}_i$", "variance", "company", "date", "job")
+centered_headers <- raw_headers
+center_cols <- c(2,3,5)
+centered_headers[center_cols] <- paste0("\\multicolumn{1}{c}{", centered_headers[center_cols], "}")
+
+latex.tabular.2 <- kable(
+  tbl.2,
+  format    = "latex",
+  booktabs  = TRUE,
+  row.names = FALSE,
+  linesep   = "",
+  escape    = FALSE,
+  col.names = centered_headers,
+  align     = c("l", "r", "r", "l", "l", "l")  
+)
+
+cat("
+\\begin{table}[h!]
+\\centering
+", latex.tabular.2, "
+\\caption{Dataset used to construct the shock estimators for Travis Scott’s effect, including the donor-specific shock effect estimates $\\hat{\\alpha}_i$ used in the estimator.}
+\\end{table}
+")
+```
+
+We add each shock estimate to the corresponding unadjusted forecast to obtain an adjusted forecast. We next describe how we compute the unadjusted forecast.
+
+### 1.3.2 Unadjusted forecast {#Unadjusted-pred}
+
+We fit a SARIMA model to Nike’s revenue growth and use its one-step-ahead forecast as the unadjusted forecast.
+
+Our goal is to predict the percentage change in Nike’s revenue for the quarter ending in February 2018, when revenue increased by $5\%$ relative to the preceding quarter. From `Nike.final`, we select rows dated November 30, 2013, through November 30, 2017. Because `Y` records the following quarter’s revenue growth, we hold out the row dated November 30, 2017, to evaluate the forecast for February 2018. The last row used for fitting is dated August 31, 2017, and its `Y` value is Nike’s revenue growth for the quarter ending November 30, 2017.
+
+For the baseline forecast, we use `grid.search.sarima.pred.nothing`, which fits candidate SARIMA models without covariates over the specified order ranges. We then retain candidates satisfying $p+q+P+Q \leq 4$, as in the donor-model search.
+
+```{r,cache=TRUE, results='hide',fig.show='hide'}
+true_value<-Nike.final[which(Nike.final$date=="02.28.2018"),]$percentage #0.05 increase
+Nike.train<-Nike.final[
+  which(Nike.final$date=="11.30.2017"):which(Nike.final$date=="11.30.2013"),]
+Nike.train<-Nike.train[-1,]
+Nike.test<-Nike.final[which(Nike.final$date=="11.30.2017"),]
+
+x<-Nike.train
+x.test<-Nike.final[which(Nike.final$date=="11.30.2017"),]
+x$date<-as.Date(x$date,"%m.%d.%Y")
+Nike.train.fit<-xts(x,order.by=x$date)
+
+results_pred_nothing<-grid.search.sarima.pred.nothing(Nike.train.fit$Y,Nike.train.fit)
+
+results_pred_nothing.restricted<-results_pred_nothing[which(results_pred_nothing$p+
+                      results_pred_nothing$q+results_pred_nothing$P+
+                        results_pred_nothing$Q<=4),] 
+
+auto.fit(dataset=Nike.train.fit,data=results_pred_nothing.restricted[1:3,]) 
+
+sarima(as.numeric(Nike.train.fit$Y),0, 0, 0, 0, 1, 1, 4,
+       details = FALSE) #AICc = -3.899176
+
+sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,0, 0, 0, 0, 1, 1, 4) #0.02531553
+
+Yhat_nothing<-sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,0, 0, 0, 0, 1, 1, 4)$pred[1]
+pred.nothing<-sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,0, 0, 0, 0, 1, 1, 4)$pred[1]
+pred.nothing
+```
+
+```{r, fig.cap="Nike quarterly revenue (% increase), showing the observed value and the unadjusted predicted value for the February 2018 quarter.",echo=FALSE}
+dat.pl<-Nike.final[
+  which(Nike.final$date=="11.30.2017"):which(Nike.final$date=="11.30.2013"),]
+dat.pl$date<-as.Date(dat.pl$date,"%m.%d.%Y")
+
+ggplot(dat.pl, aes(x=date, y=percentage)) +
+  geom_line() +
+
+  annotate("point", x=as.Date("2018-02-28"),
+           y=0.05, colour="black") +
+  annotate("point", x=as.Date("2018-02-28"),
+           y=0.02531553, colour="#D55E00") +
+
+  geom_segment(
+    data=data.frame(id=1),
+    aes(x=as.Date("2017-11-30"), y=-0.057,
+        xend=as.Date("2018-02-28"), yend=0.05,
+        colour="true value", linetype="true value"),
+    inherit.aes=FALSE
+  ) +
+
+  geom_segment(
+    data=data.frame(id=1),
+    aes(x=as.Date("2017-11-30"), y=-0.057,
+        xend=as.Date("2018-02-28"), yend=0.02531553,
+        colour="unadjusted prediction",
+        linetype="unadjusted prediction"),
+    inherit.aes=FALSE
+  ) +
+
+  labs(x="Date", y="% increase") +
+
+  scale_color_manual(values=c(
+    "unadjusted prediction"="#D55E00",
+    "true value"="black"
+  )) +
+
+  scale_linetype_manual(values=c(
+    "unadjusted prediction"="solid",
+    "true value"="dotted"
+  )) +
+
+  guides(color=guide_legend("Legend"),
+         linetype=guide_legend("Legend")) +
+
+  theme(
+    axis.title.x=element_text(face="plain"),
+    axis.title.y=element_text(face="plain")
+  )
+```
+
+The unadjusted one-step-ahead forecast of Nike’s revenue growth is $0.0253$. The observed growth rate is $0.05$, giving an absolute forecast error of $|0.05 - 0.0253| = 0.0247$. We use this error as the benchmark for evaluating the adjusted forecasts.
+
+\hyperref[contents]{[Back to Contents]}
+
+## 2 Google Trends data  {#Methodologies-for-the-Implementation}
+
+The level and evolution of public attention surrounding a collaborator may be informative about the revenue effect of a collaboration. We measure this attention using Google Trends [@googletrends], which provides a normalized index of relative search interest over time. For each individual, we download the monthly Google Trends series using the settings “Web Search,” “Worldwide,” and “2004-present.”
+
+### 2.1 Assumptions about popularity trajectories {#Assumtions-for-Similarity}
+
+1. We represent each popularity trajectory as a sequence of points whose coordinates are relative month and Google Trends popularity. We index the months from 0 to 12, giving 13 monthly observations over a one-year span when both endpoints are included.
+
+1. For each donor, we use the one-year window ending in the release month. For example, Tom Brady’s collaboration was released in August 2017, so his trajectory spans August 2016 through August 2017. For the target, we use the one-year window ending at the assumed signing date, two months before release. Travis Scott’s collaboration was released in December 2017, so his trajectory spans October 2016 through October 2017.
+
+1. We assume that the target’s popularity remains sufficiently stable during the two-month preparation period for the trajectory observed at signing to remain representative at release.
+
+1. We rank donors in increasing order of distance using `df[order(df$distance), ]`. Donors with equal distances retain their order in the input data frame.
+
+### 2.2 Construction of popularity trajectories {#pop-curves-construction}
+
+Since Google Trends already normalizes each search-interest series over the full period selected at download, its reference peak may fall after the individual’s information cutoff. To avoid using later observations to define the scale, we rescale each series using the highest search interest observed through the cutoff. The cutoff is the release month for each donor and the assumed signing month for Travis Scott. After rescaling, each individual’s reference peak equals 100.
+
+For example, suppose $x_t$ denotes a donor’s monthly search interest from January 2004 through June 2024 and the donor’s release month is August 2015. We retain observations from January 2004 through August 2015 and rescale each retained value as $\widetilde{x}_t = 100\,x_t/M$, where $M$ is the maximum search interest over that period. We then extract the 13 rescaled monthly observations from August 2014 through August 2015 for donor comparison.
+
+The code below illustrates this procedure for Drake. The function `rescale.popularity.curves` returns his trajectory from September 2014 through September 2015. We use `Drake.final$pop` in the dissimilarity calculations that follow. We apply the same procedure to the remaining individuals and omit the repeated code.
+
+```{r,warning=FALSE,message=FALSE,cache=TRUE}
+######################## Drake ########################
+Drake <- read.csv("~/Desktop/Paper/Google Trends/Drake.csv", 
+                  dec=",", comment.char="#")
+
+Drake.final<-rescale.popularity.curves(Drake, from="2014/09",to="2015/09")
+```
+
+```{r,warning=FALSE,message=FALSE,cache=TRUE, echo=FALSE}
+######################## Pusha.T ########################
+Pusha.T <- read.csv("~/Desktop/Paper/Google Trends/Pusha T.csv", 
+                    dec=",", comment.char="#")
+
+Pusha.T.final<-rescale.popularity.curves(Pusha.T,from="2013/12",to="2014/12")
+
+######################## Russel Wilson ########################
+Russel.Wilson <- read.csv("~/Desktop/Paper/Google Trends/Russell Wilson.csv", 
+                          dec=",", comment.char="#")
+
+R.Wilson.final<-rescale.popularity.curves(Russel.Wilson,from="2015/11",to="2016/11")
+
+######################## Kanye West ########################
+Kanye <- read.csv("~/Desktop/Paper/Google Trends/Kanye West.csv", 
+                  dec=",", comment.char="#")
+
+Kanye.final<-rescale.popularity.curves(Kanye,from="2013/02",to="2014/02")
+
+######################## Damian.Lillard ########################
+Damian.Lillard <- read.csv("~/Desktop/Paper/Google Trends/Damian Lillard.csv", 
+                           dec=",", comment.char="#")
+D.Lillard.final<-rescale.popularity.curves(Damian.Lillard,from="2014/02",to="2015/02")
+
+
+######################## Rita Ora ########################
+Rita.Ora <- read.csv("~/Desktop/Paper/Google Trends/Rita Ora.csv", 
+                     dec=",", comment.char="#")
+R.Ora.final<-rescale.popularity.curves(Rita.Ora,from="2013/08",to="2014/08")
+
+
+######################## Weeknad ########################
+Weeknd <- read.csv("~/Desktop/Paper/Google Trends/Weeknd.csv", 
+                   dec=",", comment.char="#")
+
+Weeknd.final<-rescale.popularity.curves(Weeknd,from="2016/08",to="2017/08")
+
+
+######################## Rihanna ########################
+Rihanna <- read.csv("~/Desktop/Paper/Google Trends/Rihanna.csv", 
+                    dec=",", comment.char="#")
+
+Rihanna.final<-rescale.popularity.curves(Rihanna,from="2014/09",to="2015/09")
+
+######################## Dwayne Johnson ########################
+Dwayne.Johnson <- read.csv("~/Desktop/Paper/Google Trends/Dwayne Johnson.csv", 
+                           dec=",", comment.char="#")
+D.Johnson.final<-rescale.popularity.curves(Dwayne.Johnson,from="2016/04",to="2017/04")
+
+######################## Tom Brady ########################
+Tom.Brady <- read.csv("~/Desktop/Paper/Google Trends/Tom Brady.csv", 
+                      dec=",", comment.char="#")
+T.Brady.final<-rescale.popularity.curves(Tom.Brady,from="2016/08",to="2017/08")
+
+######################## Stephen Curry ########################
+Stephen.Curry <- read.csv("~/Desktop/Paper/Google Trends/Stephen Curry.csv", 
+                          dec=",", comment.char="#")
+S.Curry.final<-rescale.popularity.curves(Stephen.Curry,from="2014/02",to="2015/02")
+
+######################## Travis Scott ########################
+Travis.Scott<- read.csv("~/Desktop/Paper/Google Trends/Travis Scott.csv", 
+                        dec=",", comment.char="#")
+T.Scott.final<-rescale.popularity.curves(Travis.Scott,from="2016/10",to="2017/10")
+
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+## 3 Similarity measures and the Zoom-Out transformation {#similarity-measures}
+
+We apply similarity measures on Google Trends trajectories to compute each donor’s dissimilarity to Travis Scott and rank the donors. For the weighted estimator, we use the donor–target dissimilarities to weight the estimated donor shock effects. The Supplementary Material of our paper describes how we construct the trajectories and why we consider these donor pools.
+
+### 3.1 Fréchet distance (Methodologies A and B) {#Frechet-Distance}
+
+For each donor, we use the Fréchet distance [@alt1995computing] to compute the distance between the donor’s original popularity trajectory and Travis Scott’s original trajectory. We then apply `scale.data.function` to each trajectory, dividing its popularity values by their maximum within the one-year window and multiplying by 10. We recompute the donor–target distances using these scaled trajectories.
+
+```{r,warning=FALSE,message=FALSE,cache=TRUE}
+########################## Similarity Measure ############################
+x<-0:12
+real<-matrix(c(x,T.Scott.final$pop),nrow(T.Scott.final))
+d.l.<-matrix(c(x,D.Lillard.final$pop),nrow(D.Lillard.final))
+drake<-matrix(c(x,Drake.final$pop),nrow(Drake.final))
+d.j.<-matrix(c(x,D.Johnson.final$pop),nrow(D.Johnson.final))
+kanye<-matrix(c(x,Kanye.final$pop),nrow(Kanye.final))
+p.t<-matrix(c(x,Pusha.T.final$pop),nrow(Pusha.T.final))
+rihanna<-matrix(c(x,Rihanna.final$pop),nrow(Rihanna.final))
+r.o.<-matrix(c(x,R.Ora.final$pop),nrow(R.Ora.final))
+r.w<-matrix(c(x,R.Wilson.final$pop),nrow(R.Wilson.final))
+s.c.<-matrix(c(x,S.Curry.final$pop),nrow(S.Curry.final))
+t.b.<-matrix(c(x,T.Brady.final$pop),nrow(T.Brady.final))
+weeknd<-matrix(c(x,Weeknd.final$pop),nrow(Weeknd.final))
+
+data<-list(real,d.l.,drake,d.j.,kanye,
+           p.t,rihanna,r.o.,r.w,s.c.,t.b.,weeknd)
+names<-c("Travis S.","Damian L.","Drake","Dwayne J.","Kanye","Pusha T.",
+         "Rihanna","Rita O.","Russell W.","Stephen C.","Tom B.","Weeknd")
+
+Fr.dis<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Fr.dis)) {
+  Fr.dis[i,2]<-round(Frechet(data[[i]],real),2)
+}
+
+##############################################
+#scale the data
+
+real.new<-scale.data.function(real)
+d.l.new<-scale.data.function(d.l.)
+drake.new<-scale.data.function(drake)
+d.j.new<-scale.data.function(d.j.)
+kanye.new<-scale.data.function(kanye)
+p.t.new<-scale.data.function(p.t)
+rihanna.new<-scale.data.function(rihanna)
+r.o.new<-scale.data.function(r.o.)
+r.w.new<-scale.data.function(r.w)
+s.c.new<-scale.data.function(s.c.)
+t.b.new<-scale.data.function(t.b.)
+weeknd.new<-scale.data.function(weeknd)
+
+data.new<-list(real.new,d.l.new,drake.new,d.j.new,kanye.new,
+           p.t.new,rihanna.new,r.o.new,r.w.new,s.c.new,t.b.new,weeknd.new)
+
+Fr.dis.scale<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Fr.dis.scale)) {
+  Fr.dis.scale[i,2]<-round(Frechet(data.new[[i]],real.new),2)
+}
+``` 
+
+```{r,echo=FALSE,results='asis'}
+cat("
+\\begin{table}[h!]
+\\centering
+\\begin{minipage}{0.45\\linewidth}
+\\centering
+\\textbf{Fréchet Distance on raw data}\\\\[0.5em]
+", kable(subset(Fr.dis[order(Fr.dis$distance), ], name != "Rihanna"), 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}
+\\begin{minipage}{0.45\\linewidth}
+\\centering
+\\textbf{Fréchet Distance on Scaled data}\\\\[0.5em]
+", kable(subset(Fr.dis.scale[order(Fr.dis.scale$distance), ], name != "Rihanna"), 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}
+\\caption{Fréchet distance calculated on the raw and scaled popularity data}
+\\end{table}
+")
+
+```
+
+We use `shock.estimators` to rank donors by increasing dissimilarity to the target and compute the three shock-effect estimates using the $k$ highest-ranked donors for each choice of $k$. For each donor-pool size, the function computes three shock estimates using the top-ranked donors, adds each estimate to the unadjusted forecast, and returns the three adjusted forecasts. For the weighted estimator, we compute donor weights proportional to the inverse of each donor’s dissimilarity to the target and call the function with `method = "weights"`.
+
+The optional arguments `exclude.job` and `exclude.name` allow us to exclude donors by profession or name, respectively. The argument `later.than.date` excludes donors whose collaborations occurred before a specified year. For the full donor pool in the main analysis, we include all professions and set `exclude.name = "Rihanna"` because of the missing Puma revenue observations.
+
+We first compute the aggregated shock estimates and adjusted forecasts using the scaled popularity trajectories. We store the inverse-dissimilarity weights derived from the Fréchet distances in `weights.Fr.scale` and pass them to `shock.estimators` through the argument `sim.data = weights.Fr.scale`.
+
+```{r, results='hide', cache=TRUE}
+weights.Fr.scale=data.frame(name=Fr.dis.scale$name,weights=1/Fr.dis.scale$distance)
+
+################################ Shock effect estimators-entire donor pool
+m2<-shock.estimators(data=estimates.full,             # dataset
+       sim.data=weights.Fr.scale,                     # distance
+       exclude.job=NULL,                              # e.g. singer, athlete, actor
+       exclude.name="Rihanna",                        # set NULL for no value
+       method="weights",
+       later.than.date=NA,                            # set NA for no value
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m2$pred.estimators
+pred.error2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2[i,1]<-pred.estimators[i,1]
+    pred.error2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error2)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error2$Donors<-rownames(m2$donorset)
+
+```
+
+Next, we refine the ranked donor pool by excluding all individuals who are not singers.
+
+```{r,results='hide',cache=TRUE}
+## Donor pool with only singers
+m2.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Fr.scale,  
+       exclude.job=c("athlete","actor"),         
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m2.2$pred.estimators
+pred.error2.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2.2[i,1]<-pred.estimators[i,1]
+    pred.error2.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error2.2)<-c("Donors",
+                        "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error2.2$Donors<-rownames(m2.2$donorset)
+```
+
+Finally, we exclude Drake from the ranked singers-only pool because we consider him exceptionally popular relative to Travis Scott.
+
+```{r,results='hide',cache=TRUE}
+## Donor pool with only singers w/o Drake 
+m2.3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Fr.scale,  
+       exclude.job=c("athlete","actor"),                    
+       exclude.name=c("Drake", "Rihanna"),                  
+       method="weights",
+       later.than.date=NA,                        
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m2.3$pred.estimators
+pred.error2.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2.3[i,1]<-pred.estimators[i,1]
+    pred.error2.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error2.3)<-c("Donors",
+                         "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error2.3$Donors<-rownames(m2.3$donorset)
+```
+
+We repeat the procedure using the original popularity trajectories. The only change in the call to `shock.estimators` is the `sim.data` argument. For the original trajectories, we pass `weights.Fr`, which contains the inverse-dissimilarity weights computed from those trajectories. We show only the full donor-pool call below.
+
+```{r, results='hide',cache=TRUE}
+weights.Fr=data.frame(name=Fr.dis$name,weights=1/Fr.dis$distance)
+
+################## Shock effect estimators-entire donor pool
+raw.m2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Fr,  
+       exclude.job=NULL,                         
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-raw.m2$pred.estimators
+pred.error.raw.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.raw.2[i,1]<-pred.estimators[i,1]
+    pred.error.raw.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.raw.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.raw.2$Donors<-rownames(raw.m2$donorset)
+```
+
+```{r,results='hide',cache=TRUE, echo=FALSE}
+###################### Donor pool with only singers 
+raw.m2.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Fr,  
+       exclude.job=c("athlete","actor"),                    
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-raw.m2.2$pred.estimators
+pred.error.raw.2.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.raw.2.2[i,1]<-pred.estimators[i,1]
+    pred.error.raw.2.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.raw.2.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.raw.2.2$Donors<-rownames(raw.m2.2$donorset)
+
+############  Donor pool with only singers w/o Drake
+raw.m2.3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Fr,  
+       exclude.job=c("athlete","actor"),                     
+       exclude.name=c("Drake", "Rihanna"),                        
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-raw.m2.3$pred.estimators
+pred.error.raw.2.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.raw.2.3[i,1]<-pred.estimators[i,1]
+    pred.error.raw.2.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.raw.2.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.raw.2.3$Donors<-rownames(raw.m2.3$donorset)
+
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 3.2 Edit distance (Methodology C) {#Edit-Distance}
+
+We use the edit distance on real sequences (EDR) [@chen2005edr] to compare each donor’s popularity trajectory with Travis Scott’s. EDR uses a threshold to determine whether two points match without an edit penalty. We set `pointDistance = 5` for the original trajectories and `pointDistance = 2` for the scaled trajectories.
+
+```{r}
+# Edit distance
+Ed.dis<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis)) {
+  Ed.dis[i,2]<-round(EditDist(data[[i]],real,5),2) 
+}
+
+# Edit distance - Scaled popularity data
+Ed.dis.scale<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.scale)) {
+  Ed.dis.scale[i,2]<-round(EditDist(data.new[[i]],real.new,2),2) 
+}
+```
+
+```{r, results='asis',echo=FALSE}
+cat("
+\\begin{table}[h!]
+\\centering
+\\begin{minipage}{0.45\\linewidth}
+\\centering
+\\textbf{Edit Distance}\\\\[0.5em]
+", kable(subset(Ed.dis[order(Ed.dis$distance), ], name != "Rihanna"), 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}
+\\begin{minipage}{0.45\\linewidth}
+\\centering
+\\textbf{Edit Distance on Scaled data}\\\\[0.5em]
+", kable(subset(Ed.dis.scale[order(Ed.dis.scale$distance), ], name != "Rihanna"), 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}
+\\caption{Edit distance calculated on the raw and scaled popularity data}
+\\end{table}
+")
+```
+
+Kanye West is the closest donor to Travis Scott under EDR on the original trajectories, whereas Stephen Curry and Tom Brady tie for the smallest distance on the scaled trajectories. Figure 3 plots the scaled trajectories of Travis Scott and these three donors to illustrate how their popularity patterns compare.
+
+```{r,fig.align='center',fig.cap="Popularity curves of the target and the three donors over their respective time periods", echo=FALSE}
+pop.data.scaled<-list(real.new,d.l.new,drake.new,d.j.new,
+                      kanye.new,p.t.new,rihanna.new,r.o.new,
+                      r.w.new,s.c.new,t.b.new,weeknd.new)
+names(pop.data.scaled)<-c("Travis S.","Damian L.","Drake","Dwayne J.",
+                          "Kanye","Pusha T.","Rihanna","Rita O.",
+                          "Russell W.","Stephen C.","Tom B.","Weeknd")
+t1<-ggplot(data.frame(time = pop.data.scaled$`Travis S.`[,1],
+                      popularity = pop.data.scaled$`Travis S.`[,2]),
+           aes(x = time, y = popularity)) +
+  geom_line(color = "blue") +
+  labs(title = "Travis S.", x = "", y = "") +
+  theme_minimal() +
+  theme(axis.title.x = element_blank(),
+        axis.text.x = element_blank(),
+        axis.ticks.x = element_blank(),
+        plot.title = element_text(size = 10,face = "plain"))
+
+# Stephen C.
+t2<-ggplot(data.frame(time = pop.data.scaled$`Stephen C.`[,1],
+                      popularity = pop.data.scaled$`Stephen C.`[,2]),
+           aes(x = time, y = popularity)) +
+  geom_line(color = "blue") +
+  labs(title = "Stephen C.", x = "") +
+  theme_minimal() +
+  theme(axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank(),
+        axis.ticks.x = element_blank(),
+        plot.title = element_text(size = 10,face = "plain"))
+
+# Tom B.
+t3<-ggplot(data.frame(time = pop.data.scaled$`Tom B.`[,1],
+                      popularity = pop.data.scaled$`Tom B.`[,2]),
+           aes(x = time, y = popularity)) +
+  geom_line(color = "blue") +
+  scale_x_continuous(breaks = seq(0, 12, by = 2)) +
+  labs(title = "Tom B.", x = "", y = "") +
+  theme_minimal()+
+  theme(plot.title = element_text(size = 10,face = "plain"))
+
+# Pusha T.
+t4<-ggplot(data.frame(time = pop.data.scaled$`Kanye`[,1],
+                      popularity = pop.data.scaled$`Kanye`[,2]),
+           aes(x = time, y = popularity)) +
+  geom_line(color = "blue") +
+  scale_x_continuous(breaks = seq(0, 12, by = 2)) +
+  labs(title = "Kanye", x = "") +
+  theme_minimal() +
+  theme(axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank(),
+        plot.title = element_text(size = 10,face = "plain"))
+
+final_plot <- (
+  (t1 | t2) / (t3 | t4) 
+  ) &
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 12, face = "plain"),
+    plot.subtitle = element_text(hjust = 0.5, size = 12),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  )
+
+grid.newpage()
+grid.draw(final_plot)
+
+# Add shared axis labels with some offset
+grid.text("Time points", y = 0.05, gp = gpar(fontsize = 10,fontface = "plain")) 
+grid.text("Popularity", x = 0.05, rot = 90, gp = gpar(fontsize = 10,fontface = "plain"))
+
+```
+
+Tom Brady’s scaled trajectory shows a pattern of peaks and declines similar to Travis Scott’s. Based on this visual comparison, we use EDR on the scaled trajectories to rank donors in the analysis that follows.
+
+We compute the adjusted forecasts as in the Fréchet analysis, using weights derived from the scaled EDR values for the `sim.data` argument of `shock.estimators`. We show only the call for the full donor pool because the same argument change applies to the other two configurations.
+
+```{r,results='hide',cache=TRUE}
+weights.Ed.scale=data.frame(name=Ed.dis.scale$name,weights=1/Ed.dis.scale$distance)
+
+################# Shock effect estimators 
+m3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale,  
+       exclude.job=NULL,                     
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3$pred.estimators
+pred.error.3rd<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd[i,1]<-pred.estimators[i,1]
+    pred.error.3rd[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd)<-c("Donors",
+                            "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.3rd$Donors<-rownames(m3$donorset)
+```
+
+```{r,results='hide',cache=TRUE, echo=FALSE}
+###################### Donor pool with only singers
+m3.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale,  
+       exclude.job=c("athlete","actor"),                    
+       exclude.name="Rihanna",                        
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3.2$pred.estimators
+pred.error.3rd.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd.2[i,1]<-pred.estimators[i,1]
+    pred.error.3rd.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.3rd.2$Donors<-rownames(m3.2$donorset)
+
+############  Donor pool with only singers w/o Drake 
+m3.3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale,  
+       exclude.job=c("athlete","actor"),                     
+       exclude.name=c("Drake", "Rihanna"),                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3.3$pred.estimators
+pred.error.3rd.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd.3[i,1]<-pred.estimators[i,1]
+    pred.error.3rd.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.3rd.3$Donors<-rownames(m3.3$donorset)
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 3.3 Zoom-Out (ZO) transformation of popularity trajectories  {#ZO}
+
+Figure 3 shows that Tom Brady’s and Travis Scott’s popularity curves both exhibit a smaller peak followed shortly afterward by a larger one. Small fluctuations near the beginning of Travis Scott’s curve and the end of Tom Brady’s curve can increase the edit distance even when the curves share this broader pattern.
+
+To reduce the influence of small fluctuations when comparing the sequence of peaks, we apply the Zoom-Out transformation described in the Supplementary Material of our paper to the scaled popularity trajectories before computing EDR.
+
+```{r}
+#Zoom-out data
+f1<-list()
+for (i in 1:12) {
+  f1[[i]]<-data.new[[i]][,2]
+}
+for (j in 1:12) {
+  rd<-data.new[[j]][,2]
+  for (i  in 2:13) {
+    if(abs(f1[[j]][i-1]-rd[i])<0.5){
+      f1[[j]][i]<-f1[[j]][i-1]
+    }else{
+      f1[[j]][i]<-rd[i]
+    }
+  }
+}
+for (i in 1:length(f1)) {
+  f1[[i]]<- rle(f1[[i]])$values 
+}
+
+Ed.dis.scale.2<-data.frame(name=names,distance=NA)
+for (i in 1:nrow(Ed.dis.scale.2)) {
+  Ed.dis.scale.2[i,2]<-round(EditDist(as.matrix(f1[[i]]),as.matrix(f1[[1]]),2),2)
+}
+```
+
+Visually, the difference between the scaled and the ZO-transformed popularity data is shown below.
+
+```{r, cache=TRUE, echo=FALSE}
+pop.data.scaled<-list(real.new,d.l.new,drake.new,d.j.new,
+                      kanye.new,p.t.new,rihanna.new,r.o.new,
+                      r.w.new,s.c.new,t.b.new,weeknd.new)
+names(pop.data.scaled)<-c("Travis S.","Damian L.","Drake","Dwayne J.",
+                          "Kanye","Pusha T.","Rihanna","Rita O.",
+                          "Russell W.","Stephen C.","Tom B.","Weeknd")
+
+pop.data.ZO <- lapply(f1, function(x) {
+  data.frame(time = 0:(length(x)-1), value = x)
+})
+names(pop.data.ZO)<-c("Travis S.","Damian L.","Drake","Dwayne J.",
+                      "Kanye","Pusha T.","Rihanna","Rita O.",
+                      "Russell W.","Stephen C.","Tom B.","Weeknd")
+
+people <- c("Travis S.", "Stephen C.", "Tom B.")
+
+############## theme 
+theme.popularity <- theme_bw(base_size = 13) +
+  theme(plot.title = element_text(face = "plain",size = 12,hjust = 0.5),
+        axis.title.y = element_text(size = 11,vjust = 0.5,margin = margin(r = 5)),
+        axis.text.y = element_text(size = 9.5),
+        axis.text.x = element_text(size = 9.5,angle = 0,hjust = 0.5,vjust = 0.5),
+        axis.title.x = element_text(size = 11,margin = margin(t = 8)),
+        panel.grid.minor = element_blank())
+
+scaled.travis <- make_scaled_plot( "Travis S.",show_y = TRUE,show_x = FALSE)
+scaled.stephen <- make_scaled_plot( "Stephen C.", show_y = FALSE,show_x = FALSE)
+scaled.tom <- make_scaled_plot( "Tom B.", show_y = FALSE, show_x = FALSE)
+
+ZO.travis <- make_ZO_plot( "Travis S.", show_y = TRUE, show_x = TRUE)
+ZO.stephen <- make_ZO_plot( "Stephen C.", show_y = FALSE, show_x = TRUE)
+ZO.tom <- make_ZO_plot("Tom B.", show_y = FALSE, show_x = TRUE)
+
+scaled.travis <- scaled.travis +
+  labs(x = NULL, y = "Popularity")
+scaled.stephen <- scaled.stephen + 
+  labs(x = NULL, y = "Popularity")
+scaled.tom <- scaled.tom +
+  labs(x = NULL, y = "Popularity")
+
+ZO.travis <- ZO.travis +
+  labs(x = "Time points", y = "Popularity")
+ZO.stephen <- ZO.stephen +
+  labs(x = "Time points", y = "Popularity")
+ZO.tom <- ZO.tom +
+  labs(x = "Time points", y = "Popularity")
+
+scaled.row <- ( scaled.travis | scaled.stephen | scaled.tom) + 
+  plot_layout(axis_titles = "collect")
+ZO.row <- (ZO.travis | ZO.stephen | ZO.tom) + 
+  plot_layout(axis_titles = "collect")
+
+heading.a <- wrap_elements(
+  full = textGrob("(a) Scaled popularity trajectories", 
+                  gp = gpar(fontsize = 13,fontface = "plain"))
+  )
+
+heading.b <- wrap_elements(
+  full = textGrob("(b) Zoom-Out transformed popularity trajectories",
+                  gp = gpar(fontsize = 13, fontface = "plain"))
+  )
+```
+
+```{r, fig.align='center',fig.width=7, fig.height=4.5,fig.cap="Illustration of the Zoom-Out transformation.", echo=FALSE}
+
+final_plot <- (
+  heading.a /
+    scaled.row /
+    heading.b /
+    ZO.row
+) +
+  plot_layout(
+    heights = c(
+      0.12,
+      1,
+      0.12,
+      1
+    )
+  )
+
+print(final_plot)
+```
+
+Table 5 reports the Edit distances and donor rankings based on scaled and Zoom-Out transformed popularity trajectories.
+
+```{r, cache=TRUE, echo=FALSE}
+scaled.table <- Ed.dis.scale %>%
+  filter(name != "Rihanna",distance != 0) %>%
+  arrange(distance) %>%
+  mutate( rank.scaled = row_number()) %>%
+  select(name,distance.scaled = distance,rank.scaled)
+
+ZO.table <- Ed.dis.scale.2 %>%
+  filter(name != "Rihanna",distance != 0) %>%
+  arrange(distance) %>%
+  mutate(rank.ZO = row_number()) %>%
+  select(name,distance.ZO = distance,rank.ZO)
+
+distance.rank.table <- scaled.table %>%
+  left_join(ZO.table,by = "name") %>%
+  arrange(rank.scaled)
+```
+
+```{r,results = "asis",echo=FALSE}
+cat(
+  kable(distance.rank.table,
+        format = "latex",
+        booktabs = TRUE,
+        row.names = FALSE,
+        escape = FALSE,
+        col.names = c("Donor","Edit distance","Rank","Edit distance","Rank"),
+        caption = "Edit distances and donor rankings based on scaled and Zoom-Out transformed popularity trajectories.",
+        label = "tab:edit_distance_ranking") %>%
+    add_header_above(c(" " = 1,"Scaled data" = 2,"Zoom-Out data" = 2))
+)
+```
+
+### 3.4 Illustrating Fréchet and edit distances  {#Illustration-of-Fr-and-Ed}
+
+The Figure below illustrates the complementary information captured by Fréchet distance on the original Google Trends trajectories and EDR on the scaled, ZO-transformed trajectories.
+
+```{r, echo=FALSE}
+theme.popularity <- theme_bw(base_size = 13) +
+  theme(plot.title = element_text(face = "plain",size = 13,hjust = 0.5),
+        axis.title.y = element_text(size = 11,vjust = 0.5,margin = margin(r = 5)),
+        axis.text.y = element_text(size = 9.5),
+        axis.text.x = element_text(size = 9.5,angle = 0,hjust = 0.5,vjust = 0.5),
+        axis.title.x = element_text(size = 11,margin = margin(t = 8)),
+        panel.grid.minor = element_blank(),
+        plot.margin = margin(t = 8,r = 8,b = 8,l = 8)
+  )
+pop.data <- list(real,d.l.,drake,d.j.,
+                 kanye,p.t,rihanna,r.o.,
+                 r.w,s.c.,t.b.,weeknd)
+
+names(pop.data) <- c("Travis S.","Damian L.","Drake","Dwayne J.",
+                     "Kanye","Pusha T.","Rihanna","Rita O.",
+                     "Russell W.","Stephen C.","Tom B.","Weeknd")
+
+pop.data.scaled<-list(real.new,d.l.new,drake.new,d.j.new,
+                      kanye.new,p.t.new,rihanna.new,r.o.new,
+                      r.w.new,s.c.new,t.b.new,weeknd.new)
+names(pop.data.scaled)<-c("Travis S.","Damian L.","Drake","Dwayne J.",
+                          "Kanye","Pusha T.","Rihanna","Rita O.",
+                          "Russell W.","Stephen C.","Tom B.","Weeknd")
+
+pop.data.ZO <- lapply(f1, function(x) {
+  data.frame(time = 0:(length(x)-1), value = x)
+})
+names(pop.data.ZO)<-c("Travis S.","Damian L.","Drake","Dwayne J.",
+                      "Kanye","Pusha T.","Rihanna","Rita O.",
+                      "Russell W.","Stephen C.","Tom B.","Weeknd")
+
+raw.travis <- make_raw_plot("Travis S.",show_y = TRUE)
+raw.weeknd <- make_raw_plot("Weeknd",annotation = "FD = 14.6")
+raw.tom <- make_raw_plot("Tom B.",annotation = "FD = 22.4")
+
+ZO.travis <- make_ZO_plot_2("Travis S.",show_y = TRUE)
+ZO.weeknd <- make_ZO_plot_2("Weeknd",annotation = "ED = 7")
+ZO.tom <- make_ZO_plot_2("Tom B.",annotation = "ED = 2")
+
+raw.row <- (raw.travis | raw.tom | raw.weeknd) +
+  plot_layout(axis_titles = "collect")
+
+ZO.row <- ( ZO.travis | ZO.tom | ZO.weeknd) +
+  plot_layout( axis_titles = "collect")
+
+heading.a <- wrap_elements(
+  full = textGrob("(a) Raw popularity trajectories",
+                  gp = gpar(fontsize = 12,fontface = "plain"))
+)
+
+heading.b <- wrap_elements(
+  full = textGrob("(b) Zoom-Out transformed popularity trajectories",
+                  gp = gpar(fontsize = 12,fontface = "plain"))
+)
+```
+
+```{r, fig.align='center',fig.width=7, fig.height=6.5,fig.cap="Complementary information captured by Fréchet and Zoom-Out edit distances.", echo=FALSE}
+final_plot <- (
+  heading.a /
+    raw.row /
+    heading.b /
+    ZO.row
+) +
+  plot_layout(
+    heights = c(
+      0.12,
+      1,
+      0.12,
+      1
+    )
+  )
+print(final_plot)
+```
+
+## 4 Similarity specifications  {#Exploring-Combinations-of-Similarity-Measures}
+
+### 4.1 Trending profile similarity (Methodology TrendSim)  {#3nd-Methodology-Big-Picture}
+
+We refer to the edit distance on real sequences (EDR) computed from the scaled, Zoom-Out-transformed popularity trajectories as Trending Profile Similarity (TrendSim). This measure compares the sequence of peaks and declines in the target and donor trajectories while reducing the influence of small fluctuations.
+
+We use TrendSim to rank the donors and compute the three shock estimates. The only change to the `shock.estimators` call is that we pass the weights derived from the TrendSim dissimilarities to `sim.data`. We show the call for the full donor pool below. The same change applies to the other two donor-pool configurations.
+
+```{r,results='hide',cache=TRUE}
+weights.Ed.scale.2=data.frame(name=Ed.dis.scale.2$name,weights=1/Ed.dis.scale.2$distance)
+
+###################### Shock effect estimators ###################### 
+m3.ZO<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale.2,  
+       exclude.job=NULL,                     
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3.ZO$pred.estimators
+pred.error.3rd.ZO<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd.ZO[i,1]<-pred.estimators[i,1]
+    pred.error.3rd.ZO[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd.ZO)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.3rd.ZO$Donors<-rownames(m3.ZO$donorset)
+```
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+#####SHOCK ESTIMATORS ######### for Ariana Section 
+pred.estimators.3rd.ZO<-pred.estimators
+colnames(pred.estimators.3rd.ZO)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.estimators.3rd.ZO$Donors<-rownames(m3.ZO$donorset)
+pred.estimators.3rd.ZO
+
+############################# 
+m3.ZO.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale.2, 
+       exclude.job=c("athlete","actor"),                    
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3.ZO.2$pred.estimators
+pred.error.3rd.ZO.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd.ZO.2[i,1]<-pred.estimators[i,1]
+    pred.error.3rd.ZO.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd.ZO.2)<-c("Donors",
+                         "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.3rd.ZO.2$Donors<-rownames(m3.ZO.2$donorset)
+
+#####SHOCK ESTIMATORS #########
+pred.estimators.3rd.ZO.2<-pred.estimators
+colnames(pred.estimators.3rd.ZO.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.estimators.3rd.ZO.2$Donors<-rownames(m3.ZO.2$donorset)
+pred.estimators.3rd.ZO.2
+
+###################### 
+m3.ZO.3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.Ed.scale.2,  
+       exclude.job=c("athlete","actor"),                     
+       exclude.name=c("Drake", "Rihanna"),                      
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m3.ZO.3$pred.estimators
+pred.error.3rd.ZO.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.3rd.ZO.3[i,1]<-pred.estimators[i,1]
+    pred.error.3rd.ZO.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.3rd.ZO.3)<-c("Donors",
+                         "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.3rd.ZO.3$Donors<-rownames(m3.ZO.3$donorset)
+
+#####SHOCK ESTIMATORS #########
+pred.estimators.3rd.ZO.3<-pred.estimators
+colnames(pred.estimators.3rd.ZO.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.estimators.3rd.ZO.3$Donors<-rownames(m3.ZO.3$donorset)
+pred.estimators.3rd.ZO.3
+
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 4.2 Sum of normalized Fréchet and edit distances on scaled data (Methodology D)  {#4ish-Methodology}
+
+We compute both the Fréchet distance and the edit distance on the scaled popularity trajectories. For each measure, we divide each donor’s distance from the target by the maximum donor-target distance for that measure across the full donor pool. We sum the two normalized distances for each donor to obtain its composite dissimilarity.
+
+We rank the donors in increasing order of composite dissimilarity and compute the adjusted forecasts and their prediction errors. As in the preceding implementation, we pass the corresponding inverse-dissimilarity weights to `shock.estimators` through `sim.data`. We show the call for the full donor pool below.
+
+```{r,results='hide',cache=TRUE}
+combined.ed.dis<-data.frame(name=Fr.dis.scale$name,
+                      distance=Fr.dis.scale$distance/max(Fr.dis.scale$distance)+
+                        Ed.dis.scale$distance/max(Ed.dis.scale$distance))
+# Weights
+weights.combined.ed.dis=data.frame(name=combined.ed.dis$name,
+                                   weights=1/combined.ed.dis$distance)
+
+#####Shock estimators based on the new similarity table
+m4<-shock.estimators(data=estimates.full, 
+       sim.data=weights.combined.ed.dis,  
+       exclude.job=NULL,                     
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m4$pred.estimators
+pred.error.4th<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th[i,1]<-pred.estimators[i,1]
+    pred.error.4th[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.4th)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.4th$Donors<-rownames(m4$donorset)
+```
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+############ 
+m4.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.combined.ed.dis,  
+       exclude.job=c("athlete","actor"),                 
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m4.2$pred.estimators
+pred.error.4th.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th.2[i,1]<-pred.estimators[i,1]
+    pred.error.4th.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.4th.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.4th.2$Donors<-rownames(m4.2$donorset)
+
+############ 
+m4.3<-shock.estimators(data=estimates.full, 
+       sim.data=weights.combined.ed.dis, 
+       exclude.job=c("athlete","actor"),                     
+       exclude.name=c("Drake", "Rihanna"),                        
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m4.3$pred.estimators
+pred.error.4th.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th.3[i,1]<-pred.estimators[i,1]
+    pred.error.4th.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.4th.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.4th.3$Donors<-rownames(m4.3$donorset)
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 4.3 Sum of normalized edit distances on raw and scaled data (Methodology E) {#5ish-Methodology}
+
+We compute two edit distances for each donor, one using raw popularity data and the other using scaled popularity data. We normalize each distance by its respective maximum across donors and sum the two normalized distances to obtain a composite distance for each donor. We then rank donors by this composite distance and use the resulting ranking to compute prediction errors.
+
+The code differs from the earlier edit-distance implementation only in the dataset supplied to `sim.data`. To highlight this change, we show only the first step, which uses the entire donor pool.
+
+```{r, results='hide',cache=TRUE}
+joint.sim<-data.frame(name=Ed.dis.scale$name,
+                      distance=Ed.dis$distance/max(Ed.dis$distance)+
+                        Ed.dis.scale$distance/max(Ed.dis.scale$distance))
+
+# Weights
+weights.joint.sim=data.frame(name=joint.sim$name,weights=1/joint.sim$distance)
+
+###################### Shock effect estimators 
+m5<-shock.estimators(data=estimates.full, 
+       sim.data=weights.joint.sim,  
+       exclude.job=NULL,                     
+       exclude.name="Rihanna",                         
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m5$pred.estimators
+pred.error.5ish<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish[i,1]<-pred.estimators[i,1]
+    pred.error.5ish[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.5ish)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.5ish$Donors<-rownames(m5$donorset)
+```
+
+```{r,results='hide',cache=TRUE, echo=FALSE}
+################## Donor pool with only singers 
+m5.2<-shock.estimators(data=estimates.full, 
+       sim.data=weights.joint.sim,  
+       exclude.job=c("athlete","actor"),                     
+       exclude.name="Rihanna",                       
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m5.2$pred.estimators
+pred.error.5ish.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish.2[i,1]<-pred.estimators[i,1]
+    pred.error.5ish.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.5ish.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.5ish.2$Donors<-rownames(m5.2$donorset)
+
+################## Donor pool with only singers w/o Drake
+m5.3<-shock.estimators(data=estimates.full,
+       sim.data=weights.joint.sim,  
+       exclude.job=c("athlete","actor"),                    
+       exclude.name=c("Drake","Rihanna"),                   
+       method="weights",
+       later.than.date=NA,                         
+       pred.nothing=pred.nothing)
+
+pred.estimators<-m5.3$pred.estimators
+pred.error.5ish.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish.3[i,1]<-pred.estimators[i,1]
+    pred.error.5ish.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.5ish.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.5ish.3$Donors<-rownames(m5.3$donorset)
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 4.4 Popularity profile similarity (Methodology PopSim)  {#6-Methodology}
+
+Popularity Similarity (PopSim) combines two distances for each donor. The Fréchet distance on the original Google Trends trajectories captures differences in attention relative to each celebrity’s own pre-cutoff peak. The edit distance on the scaled, Zoom-Out-transformed trajectories captures differences in broader trending patterns, as in TrendSim. We divide each distance by its respective maximum across the full initial donor pool and rank donors by the sum of the two normalized distances, from smallest to largest. We use the same normalization constants when refining the donor pool.
+
+The code differs from the earlier edit-distance implementation only in the dataset supplied to `sim.data`. To highlight this change, we show only the first step, which uses the entire donor pool.
+
+```{r, results='hide',cache=TRUE}
+Fr.scale.6th<-Fr.dis #raw frechet distance
+Fr.scale.6th$distance<-Fr.scale.6th$distance/max(Fr.dis$distance)
+Ed.scale.6th<-Ed.dis.scale.2
+Ed.scale.6th$distance<-Ed.scale.6th$distance/max(Ed.dis.scale.2$distance)
+
+joint.dist.6th<-Fr.dis
+joint.dist.6th$distance<-Fr.scale.6th$distance+Ed.scale.6th$distance
+joint.dist.6th
+
+weights.6th<-data.frame(name=joint.dist.6th$name,
+                        weights=1/joint.dist.6th$distance)
+weights.6th[1,2]<-0
+
+###################### Donor pool with only singers 
+m6<-shock.estimators(data=estimates.full, 
+          sim.data=weights.6th,  
+          exclude.job=NULL,                     
+          exclude.name="Rihanna",                       
+          method="weights",
+          later.than.date=NA,                         
+          pred.nothing=pred.nothing)
+
+pred.estimators<-m6$pred.estimators
+pred.error.6th<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th[i,1]<-pred.estimators[i,1]
+    pred.error.6th[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.6th)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.6th$Donors<-rownames(m6$donorset)
+```
+
+```{r,results='hide',cache=TRUE, echo=FALSE}
+########### Donor pool with only singers 
+m6.2<-shock.estimators(data=estimates.full, 
+          sim.data=weights.6th,  
+          exclude.job=c("athlete","actor"),                     
+          exclude.name="Rihanna",                       
+          method="weights",
+          later.than.date=NA,                         
+          pred.nothing=pred.nothing)
+
+pred.estimators<-m6.2$pred.estimators
+pred.error.6th.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th.2[i,1]<-pred.estimators[i,1]
+    pred.error.6th.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.6th.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.6th.2$Donors<-rownames(m6.2$donorset)
+
+################ Donor pool with only singers w/o Drake
+m6.3<-shock.estimators(data=estimates.full, 
+          sim.data=weights.6th,  
+          exclude.job=c("athlete","actor"),                   
+          exclude.name=c("Drake","Rihanna"),                      
+          method="weights",
+          later.than.date=NA,                         
+          pred.nothing=pred.nothing)
+
+pred.estimators<-m6.3$pred.estimators
+pred.error.6th.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th.3[i,1]<-pred.estimators[i,1]
+    pred.error.6th.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.6th.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.6th.3$Donors<-rownames(m6.3$donorset)
+
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+## 5 Main Results {#Results}
+
+We report the absolute prediction errors of adjusted forecasts using donors ranked by Trending Profile Similarity (TrendSim). TrendSim ranks each donor by the edit distance between the Zoom-out representations of the donor’s and Travis Scott’s Google Trends trajectories. This representation emphasizes broad patterns of rising and falling popularity while reducing the influence of short-term fluctuations.
+
+Each table reports absolute prediction errors for one-step-ahead adjusted forecasts. For a given estimator and donor-pool configuration, the absolute prediction error using the $k$ highest-ranked donors is
+
+$$
+\left|
+y_{1,T_1^*+1}
+-
+\left(
+\widehat{y}^{\,\mathrm{unadj}}_{1,T_1^*+1}
++
+\widehat{\alpha}_1^{(k)}
+\right)
+\right|,
+$$
+
+where
+
+- $y_{1,T_1^*+1}=0.05$ is Nike’s observed revenue growth for the quarter ending in February 2018.
+- $\widehat{y}^{\,\mathrm{unadj}}_{1,T_1^*+1}=0.0253$ is the unadjusted forecast.
+- $\widehat{\alpha}_1^{(k)}$ is the shock-effect estimate based on the $k$ highest-ranked donors. We report results for the basic ($\widehat{\alpha}_{1,\mathrm{adj}}^{(k)}$), inverse-variance-weighted ($\widehat{\alpha}_{1,\mathrm{IVW}}^{(k)}$), and inverse-dissimilarity-weighted ($\widehat{\alpha}_{1,\mathrm{wadj}}^{(k)}$) estimators.
+
+The unadjusted absolute prediction error, $|0.05-0.0253|=0.0247$, serves as the benchmark. In the results table below, blue entries indicate errors below this benchmark. In each estimator column, the first bold black entry marks the smallest $k$ at which the error falls below the benchmark and stays below it for all larger donor-set sizes in that pool. This threshold summarizes realized forecast performance. We do not use it to select $k$ at the forecast origin.
+
+To specify the subset of the donor pool used in each methodology, we apply the following subscript notation:
+
+\begin{itemize}[label=,leftmargin=1cm]
+\item[$(*.1)$] includes all donors across professions
+\item[$(*.2)$] includes only singers
+\item[$(*.3)$] includes the singers in $(*.2)$, except Drake, whom we judged exceptionally popular\footnote{\textit{Exceptionally popular} refers to artists who meet additional popularity criteria, such as having a very high number of views on their most-watched video clip. These criteria are based on our intuition and have not been formally analyzed.} compared to Travis Scott and all the rest singer donors
+\end{itemize}
+
+For example, the three TrendSim configurations are denoted $\mathrm{TrendSim}.1$, $\mathrm{TrendSim}.2$, and $\mathrm{TrendSim}.3$.
+
+```{=latex}
+\renewcommand{\arraystretch}{0.9}
+```
+
+```{r,results = "asis",echo=FALSE}
+table4<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.3rd.ZO, max(nrow(pred.error.3rd.ZO),nrow(pred.error.3rd.ZO.2),nrow(pred.error.3rd.ZO.3))), 
+            " " = rep("", max(nrow(pred.error.3rd.ZO),nrow(pred.error.3rd.ZO.2),nrow(pred.error.3rd.ZO.3))), 
+            pad.df(pred.error.3rd.ZO.2, max(nrow(pred.error.3rd.ZO),nrow(pred.error.3rd.ZO.2),nrow(pred.error.3rd.ZO.3))),
+            " " = rep("", max(nrow(pred.error.3rd.ZO),nrow(pred.error.3rd.ZO.2),nrow(pred.error.3rd.ZO.3))), 
+            pad.df(pred.error.3rd.ZO.3, max(nrow(pred.error.3rd.ZO),nrow(pred.error.3rd.ZO.2),nrow(pred.error.3rd.ZO.3)))),
+        0.0247,"TrendSim"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table4, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using TrendSim methodology, where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+## 6. Appendix A A: Additional Analysis {#Supplement}
+
+### 6.1 Popularity Similarity (PopSim) results {#popsim-results}
+
+We report the absolute prediction errors for adjusted forecasts based on Popularity Similarity (PopSim). PopSim combines the TrendSim edit distance with the Fréchet distance on the original Google Trends trajectories.
+
+```{=latex}
+\renewcommand{\arraystretch}{0.9}
+```
+
+```{r,results = "asis",echo=FALSE}
+table7<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.6th, max(nrow(pred.error.6th),nrow(pred.error.6th.2),nrow(pred.error.6th.3))), 
+            " " = rep("", max(nrow(pred.error.6th),nrow(pred.error.6th.2),nrow(pred.error.6th.3))), 
+            pad.df(pred.error.6th.2, max(nrow(pred.error.6th),nrow(pred.error.6th.2),nrow(pred.error.6th.3))),
+            " " = rep("", max(nrow(pred.error.6th),nrow(pred.error.6th.2),nrow(pred.error.6th.3))), 
+            pad.df(pred.error.6th.3, max(nrow(pred.error.6th),nrow(pred.error.6th.2),nrow(pred.error.6th.3)))),
+        0.0247,"PopSim"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table7, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using PopSim methodology, where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+### 6.2 Multiverse analysis {#multiverse-analysis}
+
+For the multiverse analysis, we consider the following five additional methodologies:
+
+\begin{enumerate}[label=($\Alph*.{*}$), leftmargin=1cm]
+\item Fréchet distance applied to the raw popularity trajectories.
+\item Fréchet distance applied to the scaled popularity trajectories.\footnote{\textit{Scaled popularity index} means that each value in a popularity trajectory is divided by its maximum value and multiplied by 10.} 
+\item Edit distance applied to the scaled popularity trajectories.
+\item Sum of the normalized Fréchet and edit distances in $(B.*)$ and $(C.*)$, respectively
+\item Sum of the normalized edit distances\footnote{\textit{Scaled edit distance} is obtained by dividing each donor's edit distance by the maximum edit distance across all donors.} computed on the raw and scaled popularity trajectories.
+\end{enumerate}
+
+Tables 8 through 12 present the results for methodologies (A) through (E), based on the combinations of distance measures and donor subsets outlined above. As we mentioned in the Main Results section, we focus on the \textbf{bolded sequences}, which mark a threshold. This \textbf{bold threshold} represents the smallest donor pool size at which the adjusted prediction error first becomes lower than the unadjusted counterpart and remains lower for all larger donor pool sizes.
+
+```{=latex}
+\renewcommand{\arraystretch}{0.9}
+```
+
+```{r,results = "asis",echo=FALSE}
+table1<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.raw.2, max(nrow(pred.error.raw.2),nrow(pred.error.raw.2.2),nrow(pred.error.raw.2.3))), 
+            " " = rep("", max(nrow(pred.error.raw.2),nrow(pred.error.raw.2.2),nrow(pred.error.raw.2.3))), 
+            pad.df(pred.error.raw.2.2, max(nrow(pred.error.raw.2),nrow(pred.error.raw.2.2),nrow(pred.error.raw.2.3))),
+            " " = rep("", max(nrow(pred.error.raw.2),nrow(pred.error.raw.2.2),nrow(pred.error.raw.2.3))), 
+            pad.df(pred.error.raw.2.3, max(nrow(pred.error.raw.2),nrow(pred.error.raw.2.2),nrow(pred.error.raw.2.3)))),
+        0.0247,"A"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table1, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using methodology (A), where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table2<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error2, max(nrow(pred.error2),nrow(pred.error2.2),nrow(pred.error2.3))), 
+            " " = rep("", max(nrow(pred.error2),nrow(pred.error2.2),nrow(pred.error2.3))), 
+            pad.df(pred.error2.2, max(nrow(pred.error2),nrow(pred.error2.2),nrow(pred.error2.3))),
+            " " = rep("", max(nrow(pred.error2),nrow(pred.error2.2),nrow(pred.error2.3))), 
+            pad.df(pred.error2.3, max(nrow(pred.error2),nrow(pred.error2.2),nrow(pred.error2.3)))),
+        0.0247,"B"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table2, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using methodology (B), where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table3<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.3rd, max(nrow(pred.error.3rd),nrow(pred.error.3rd.2),nrow(pred.error.3rd.3))), 
+            " " = rep("", max(nrow(pred.error.3rd),nrow(pred.error.3rd.2),nrow(pred.error.3rd.3))), 
+            pad.df(pred.error.3rd.2, max(nrow(pred.error.3rd),nrow(pred.error.3rd.2),nrow(pred.error.3rd.3))),
+            " " = rep("", max(nrow(pred.error.3rd),nrow(pred.error.3rd.2),nrow(pred.error.3rd.3))), 
+            pad.df(pred.error.3rd.3, max(nrow(pred.error.3rd),nrow(pred.error.3rd.2),nrow(pred.error.3rd.3)))),
+        0.0247,"C"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table3, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using methodology (C), where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table5<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.4th, max(nrow(pred.error.4th),nrow(pred.error.4th.2),nrow(pred.error.4th.3))), 
+            " " = rep("", max(nrow(pred.error.4th),nrow(pred.error.4th.2),nrow(pred.error.4th.3))), 
+            pad.df(pred.error.4th.2, max(nrow(pred.error.4th),nrow(pred.error.4th.2),nrow(pred.error.4th.3))),
+            " " = rep("", max(nrow(pred.error.4th),nrow(pred.error.4th.2),nrow(pred.error.4th.3))), 
+            pad.df(pred.error.4th.3, max(nrow(pred.error.4th),nrow(pred.error.4th.2),nrow(pred.error.4th.3)))),
+        0.0247,"D"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table5, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using methodology (D), where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table6<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.5ish, max(nrow(pred.error.5ish),nrow(pred.error.5ish.2),nrow(pred.error.5ish.3))), 
+            " " = rep("", max(nrow(pred.error.5ish),nrow(pred.error.5ish.2),nrow(pred.error.5ish.3))), 
+            pad.df(pred.error.5ish.2, max(nrow(pred.error.5ish),nrow(pred.error.5ish.2),nrow(pred.error.5ish.3))),
+            " " = rep("", max(nrow(pred.error.5ish),nrow(pred.error.5ish.2),nrow(pred.error.5ish.3))), 
+            pad.df(pred.error.5ish.3, max(nrow(pred.error.5ish),nrow(pred.error.5ish.2),nrow(pred.error.5ish.3)))),
+        0.0247,"E"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table6, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using methodology (E), where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+### 6.3 Ariana Grande as an alternative target {#Ari}
+
+We illustrate how the proposed framework could inform a business decision through a hypothetical comparison between Travis Scott and Ariana Grande as potential Nike collaborators. 
+
+We omit the code for computing the adjusted forecasts because it follows the same procedure shown above. 
+
+```{r,cache=TRUE, echo=FALSE}
+
+########## popularity Kylie #############
+Ari <- read.csv("~/Desktop/Paper/report/Ariana.csv", 
+                  dec=",", comment.char="#")
+
+#Ari.final<-sim.data.function(Ari,from="2016/10",to="2017/10")
+Ari.final<-rescale.popularity.curves(Ari,from="2016/10",to="2017/10")
+
+################ Frechet distance 
+x<-0:12
+real<-matrix(c(x,Ari.final$pop),nrow(Ari.final))
+d.l.<-matrix(c(x,D.Lillard.final$pop),nrow(D.Lillard.final))
+drake<-matrix(c(x,Drake.final$pop),nrow(Drake.final))
+d.j.<-matrix(c(x,D.Johnson.final$pop),nrow(D.Johnson.final))
+kanye<-matrix(c(x,Kanye.final$pop),nrow(Kanye.final))
+p.t<-matrix(c(x,Pusha.T.final$pop),nrow(Pusha.T.final))
+rihanna<-matrix(c(x,Rihanna.final$pop),nrow(Rihanna.final))
+r.o.<-matrix(c(x,R.Ora.final$pop),nrow(R.Ora.final))
+r.w<-matrix(c(x,R.Wilson.final$pop),nrow(R.Wilson.final))
+s.c.<-matrix(c(x,S.Curry.final$pop),nrow(S.Curry.final))
+t.b.<-matrix(c(x,T.Brady.final$pop),nrow(T.Brady.final))
+weeknd<-matrix(c(x,Weeknd.final$pop),nrow(Weeknd.final))
+
+data<-list(real,d.l.,drake,d.j.,kanye,p.t,rihanna,r.o.,r.w,s.c.,t.b.,weeknd)
+names<-c("real","Damian L.","Drake","Dwayne J.","Kanye",
+         "Pusha T.","Rihanna",
+         "Rita O.","Russell W.","Stephen C.","Tom B.","Weeknd")
+Fr.dis.Ari<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Fr.dis.Ari)) {
+  Fr.dis.Ari[i,2]<-round(Frechet(data[[i]],real),2)
+}
+
+############# Edit distance
+Ed.dis.Ari<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Ari)) {
+  Ed.dis.Ari[i,2]<-round(EditDist(data[[i]],real),2) 
+}
+
+############### scale the data
+real.new<-scale.data.function(real)
+d.l.new<-scale.data.function(d.l.)
+drake.new<-scale.data.function(drake)
+d.j.new<-scale.data.function(d.j.)
+kanye.new<-scale.data.function(kanye)
+p.t.new<-scale.data.function(p.t)
+rihanna.new<-scale.data.function(rihanna)
+r.o.new<-scale.data.function(r.o.)
+r.w.new<-scale.data.function(r.w)
+s.c.new<-scale.data.function(s.c.)
+t.b.new<-scale.data.function(t.b.)
+weeknd.new<-scale.data.function(weeknd)
+
+data.new<-list(real.new,d.l.new,drake.new,d.j.new,
+           kanye.new,p.t.new,rihanna.new,
+           r.o.new,r.w.new,s.c.new,t.b.new,weeknd.new)
+
+names<-c("real","Damian L.","Drake","Dwayne J.","Kanye",
+         "Pusha T.","Rihanna",
+         "Rita O.","Russell W.","Stephen C.","Tom B.","Weeknd")
+
+############# Edit distance on scaled data
+Ed.dis.Ari.scale<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Ari.scale)) {
+  Ed.dis.Ari.scale[i,2]<-round(EditDist(data.new[[i]],real.new,2),2) 
+}
+
+############ Zoom-out
+f1<-list()
+for (i in 1:12) {
+  f1[[i]]<-data.new[[i]][,2]
+}
+for (j in 1:12) {
+  rd<-data.new[[j]][,2]
+  for (i  in 2:13) {
+    if(abs(f1[[j]][i-1]-rd[i])<0.5){
+      f1[[j]][i]<-f1[[j]][i-1]
+    }else{
+      f1[[j]][i]<-rd[i]
+    }
+  }
+}
+for (i in 1:length(f1)) {
+  f1[[i]]<-rle(f1[[i]])$values
+}
+Ed.dis.Ari.scale.2<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Ari.scale.2)) {
+  Ed.dis.Ari.scale.2[i,2]<-round(EditDist(as.matrix(f1[[i]]),as.matrix(f1[[1]]),2),2) 
+}
+```
+
+```{r, results='hide', echo=FALSE}
+########################### dataset ############# 
+estimates.full.Ari <- estimates.full
+
+############################# ZO edit ############# 
+weights.Ed.dis.Ari.scale.2<-data.frame(name=Ed.dis.Ari.scale.2$name,weights=1/Ed.dis.Ari.scale.2$distance)
+
+Ari.m.ZO<-shock.estimators(data=estimates.full.Ari, 
+                    sim.data=weights.Ed.dis.Ari.scale.2,  
+                    exclude.job=NULL,                     
+                    exclude.name="Rihanna",                         
+                    method="weights",
+                    later.than.date=NA,                        
+                    pred.nothing=pred.nothing)
+
+pred.estimators<-Ari.m.ZO$pred.estimators
+
+#### SHOCK ESTIMATORS #########
+Ari.pred.estimators.ZO<-pred.estimators
+colnames(Ari.pred.estimators.ZO)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+Ari.pred.estimators.ZO$Donors<-rownames(Ari.m.ZO$donorset)
+Ari.pred.estimators.ZO
+
+############# ZO.2 #############
+Ari.m.ZO.2<-shock.estimators(data=estimates.full.Ari, 
+                    sim.data=weights.Ed.dis.Ari.scale.2,  
+                    exclude.job=c("athlete","actor"),                     
+                    exclude.name="Rihanna",                         
+                    method="weights",
+                    later.than.date=NA,                         
+                    pred.nothing=pred.nothing)
+
+pred.estimators<-Ari.m.ZO.2$pred.estimators
+
+#### SHOCK ESTIMATORS #########
+Ari.pred.estimators.ZO.2<-pred.estimators
+colnames(Ari.pred.estimators.ZO.2)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+Ari.pred.estimators.ZO.2$Donors<-rownames(Ari.m.ZO.2$donorset)
+Ari.pred.estimators.ZO.2
+
+############# ZO.3 #############
+Ari.m.ZO.3<-shock.estimators(data=estimates.full.Ari, 
+                    sim.data=weights.Ed.dis.Ari.scale.2,  
+                    exclude.job=c("athlete","actor"),                     
+                    exclude.name=c("Drake", "Rihanna"),                         
+                    method="weights",
+                    later.than.date=NA,                         
+                    pred.nothing=pred.nothing)
+
+pred.estimators<-Ari.m.ZO.3$pred.estimators
+
+#### SHOCK ESTIMATORS #########
+Ari.pred.estimators.ZO.3<-pred.estimators
+colnames(Ari.pred.estimators.ZO.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+Ari.pred.estimators.ZO.3$Donors<-rownames(Ari.m.ZO.3$donorset)
+Ari.pred.estimators.ZO.3
+```
+
+To compare which celebrity would have given a larger adjusted prediction, we subtract Ariana Grande’s adjusted forecast from Travis Scott’s for each estimator and donor-set size. Positive values favor Travis Scott, negative values favor Ariana Grande, and zero indicates equal forecasts.
+
+```{r, cache=TRUE, echo=FALSE}
+travis.vs.ari.diff.TrendSim.3<-pred.estimators.3rd.ZO.3[,-1]-Ari.pred.estimators.ZO.3[,-1]
+travis.vs.ari.diff.TrendSim.3<-round(travis.vs.ari.diff.TrendSim.3,4)
+
+# Add number of donors
+trendsim.table <- data.frame(
+  `Number of donors` = 1:nrow(travis.vs.ari.diff.TrendSim.3),
+  travis.vs.ari.diff.TrendSim.3
+)
+
+table.travis.ari <- kable(
+  trendsim.table,
+  format = "latex",
+  booktabs = TRUE,
+  row.names = FALSE,
+  escape = TRUE,
+  linesep = "",
+  align = "c",
+  digits = 4
+) %>%
+  kable_styling(
+    latex_options = "scale_down",
+    full_width = FALSE,
+    position = "center",
+    font_size = 11
+  )
+
+table.travis.ari <- remove.table.env(table.travis.ari)
+
+table.travis.ari <- replace.alpha.headers(table.travis.ari)
+
+table.travis.ari <- gsub("Number\\.of\\.donors","Number of donors",table.travis.ari)
+```
+
+```{r,results = "asis",echo=FALSE}
+cat("
+\\begin{center}
+", table.travis.ari, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{
+Difference in adjusted forecasts between Travis Scott and Ariana Grande under the TrendSim methodology. Positive values indicate a larger predicted percentage change in Nike's revenue under a Travis Scott collaboration, while negative values indicate a larger predicted change under an Ariana Grande collaboration.
+}
+\\end{center}
+")
+```
+
+### 6.4 Signed prediction errors {#Signed-Prediction-Errors}
+
+Below, we show a representative code example for computing the signed prediction errors. We omit the remaining code because it follows the same procedure.
+
+```{r, cache=TRUE}
+############# 2 ##########################
+pred.estimators<-m2$pred.estimators
+pred.error2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error2.mlh)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error2.mlh$Donors<-rownames(m2$donorset)
+```
+
+```{r,cache=TRUE,echo=FALSE}
+
+############# 2.2 ##########################
+pred.estimators<-m2.2$pred.estimators
+pred.error2.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error2.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error2.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error2.2.mlh$Donors<-rownames(m2.2$donorset)
+
+############# 2.3 ##########################
+pred.estimators<-m2.3$pred.estimators
+pred.error2.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error2.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error2.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error2.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+
+pred.error2.3.mlh$Donors<-rownames(m2.3$donorset)
+
+############# 3. ##########################
+pred.estimators<-m3$pred.estimators
+pred.error3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+
+pred.error3.mlh$Donors<-rownames(m3$donorset)
+
+############# 3.2 ##########################
+pred.estimators<-m3.2$pred.estimators
+pred.error3.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error3.2.mlh$Donors<-rownames(m3.2$donorset)
+
+############# 3.3 ##########################
+pred.estimators<-m3.3$pred.estimators
+pred.error3.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+
+pred.error3.3.mlh$Donors<-rownames(m3.3$donorset)
+
+############# ZO ##########################
+pred.estimators<-m3.ZO$pred.estimators
+pred.error3.ZO.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.ZO.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.ZO.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.ZO.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error3.ZO.mlh$Donors<-rownames(m3.ZO$donorset)
+
+############# ZO.2 ##########################
+pred.estimators<-m3.ZO.2$pred.estimators
+pred.error3.ZO.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.ZO.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.ZO.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.ZO.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error3.ZO.2.mlh$Donors<-rownames(m3.ZO.2$donorset)
+
+############# ZO.3 ##########################
+pred.estimators<-m3.ZO.3$pred.estimators
+pred.error3.ZO.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error3.ZO.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error3.ZO.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error3.ZO.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error3.ZO.3.mlh$Donors<-rownames(m3.ZO.3$donorset)
+
+############# 4 ##########################
+pred.estimators<-m4$pred.estimators
+pred.error.4th.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.4th.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.4th.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.4th.mlh$Donors<-rownames(m4$donorset)
+
+############# 4.2 ##########################
+pred.estimators<-m4.2$pred.estimators
+pred.error.4th.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.4th.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.4th.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.4th.2.mlh$Donors<-rownames(m4.2$donorset)
+
+############# 4.3 ##########################
+pred.estimators<-m4.3$pred.estimators
+pred.error.4th.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.4th.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.4th.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.4th.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.4th.3.mlh$Donors<-rownames(m4.3$donorset)
+
+###################### 5 ####################
+pred.estimators<-m5$pred.estimators
+pred.error.5ish.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.5ish.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.5ish.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.5ish.mlh$Donors<-rownames(m5$donorset)
+
+###################### 5.2 ####################
+pred.estimators<-m5.2$pred.estimators
+pred.error.5ish.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.5ish.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.5ish.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.5ish.2.mlh$Donors<-rownames(m5.2$donorset)
+
+###################### 5.3 ####################
+pred.estimators<-m5.3$pred.estimators
+pred.error.5ish.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.5ish.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.5ish.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.5ish.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.5ish.3.mlh$Donors<-rownames(m5.3$donorset)
+
+###################### 6 ####################
+pred.estimators<-m6$pred.estimators
+pred.error.6th.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.6th.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.6th.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.6th.mlh$Donors<-rownames(m6$donorset)
+
+###################### 6.2 ####################
+pred.estimators<-m6.2$pred.estimators
+pred.error.6th.2.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th.2.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.6th.2.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.6th.2.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.6th.2.mlh$Donors<-rownames(m6.2$donorset)
+
+###################### 6.3 ####################
+pred.estimators<-m6.3$pred.estimators
+pred.error.6th.3.mlh<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.6th.3.mlh[i,1]<-pred.estimators[i,1]
+    pred.error.6th.3.mlh[i,j]<-round(pred.estimators[i,j]-0.05,4)
+  }
+}
+colnames(pred.error.6th.3.mlh)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.6th.3.mlh$Donors<-rownames(m6.3$donorset)
+
+#################################################
+signed.pred.error.all<-rbind(pred.error2.mlh,pred.error2.2.mlh,pred.error2.3.mlh,
+                             pred.error3.mlh,pred.error3.2.mlh,pred.error3.3.mlh,
+                             pred.error3.ZO.mlh,pred.error3.ZO.2.mlh,pred.error3.ZO.3.mlh,
+                             pred.error.4th.mlh,pred.error.4th.2.mlh,pred.error.4th.3.mlh,
+                             pred.error.5ish.mlh,pred.error.5ish.2.mlh,pred.error.5ish.3.mlh,
+                             pred.error.6th.mlh,pred.error.6th.2.mlh,pred.error.6th.3.mlh)
+signed.pred.error.all<-signed.pred.error.all[,-1]
+
+##### median for (.1)
+signed.pred.error.basic.donor.pool.1<-rbind(pred.error2.mlh[,2],pred.error3.mlh[,2],pred.error3.ZO.mlh[,2],
+                             pred.error.4th.mlh[,2],pred.error.5ish.mlh[,2],pred.error.6th.mlh[,2])
+
+signed.pred.error.ivw.donor.pool.1<-rbind(pred.error2.mlh[,3],pred.error3.mlh[,3],pred.error3.ZO.mlh[,3],
+                             pred.error.4th.mlh[,3],pred.error.5ish.mlh[,3],pred.error.6th.mlh[,3])
+
+signed.pred.error.weig.donor.pool.1<-rbind(pred.error2.mlh[,4],pred.error3.mlh[,4],pred.error3.ZO.mlh[,4],
+                             pred.error.4th.mlh[,4],pred.error.5ish.mlh[,4],pred.error.6th.mlh[,4])
+
+mb.1=median(signed.pred.error.basic.donor.pool.1) #median IVW estimator for donor pool 1
+mivw.1=median(signed.pred.error.ivw.donor.pool.1) #median weighted estimator for donor pool 1
+mw.1=median(signed.pred.error.weig.donor.pool.1) #median basic estimator for donor pool 1
+
+##### median for (.2)
+signed.pred.error.basic.donor.pool.2<-rbind(pred.error2.2.mlh[,2],pred.error3.2.mlh[,2],pred.error3.ZO.2.mlh[,2],
+                             pred.error.4th.2.mlh[,2],pred.error.5ish.2.mlh[,2],pred.error.6th.2.mlh[,2])
+
+signed.pred.error.ivw.donor.pool.2<-rbind(pred.error2.2.mlh[,3],pred.error3.2.mlh[,3],pred.error3.ZO.2.mlh[,3],
+                             pred.error.4th.2.mlh[,3],pred.error.5ish.2.mlh[,3],pred.error.6th.2.mlh[,3])
+
+signed.pred.error.weig.donor.pool.2<-rbind(pred.error2.2.mlh[,4],pred.error3.2.mlh[,4],pred.error3.ZO.2.mlh[,4],
+                             pred.error.4th.2.mlh[,4],pred.error.5ish.2.mlh[,4],pred.error.6th.2.mlh[,4])
+
+mb.2=median(signed.pred.error.basic.donor.pool.2) #median IVW estimator for donor pool 2
+mivw.2=median(signed.pred.error.ivw.donor.pool.2) #median weighted estimator for donor pool 2
+mw.2=median(signed.pred.error.weig.donor.pool.2) #median basic estimator for donor pool 2
+
+##### median for (.3)
+signed.pred.error.basic.donor.pool.3<-rbind(pred.error2.3.mlh[,2],pred.error3.3.mlh[,2],pred.error3.ZO.3.mlh[,2],
+                             pred.error.4th.3.mlh[,2],pred.error.5ish.3.mlh[,2],pred.error.6th.3.mlh[,2])
+
+signed.pred.error.ivw.donor.pool.3<-rbind(pred.error2.3.mlh[,3],pred.error3.3.mlh[,3],pred.error3.ZO.3.mlh[,3],
+                             pred.error.4th.3.mlh[,3],pred.error.5ish.3.mlh[,3],pred.error.6th.3.mlh[,3])
+
+signed.pred.error.weig.donor.pool.3<-rbind(pred.error2.3.mlh[,4],pred.error3.3.mlh[,4],pred.error3.ZO.3.mlh[,4],
+                             pred.error.4th.3.mlh[,4],pred.error.5ish.3.mlh[,4],pred.error.6th.3.mlh[,4])
+
+mb.3=median(signed.pred.error.basic.donor.pool.3) #median IVW estimator for donor pool 3
+mivw.3=median(signed.pred.error.ivw.donor.pool.3) #median weighted estimator for donor pool 3
+mw.3=median(signed.pred.error.weig.donor.pool.3) #median basic estimator for donor pool 3
+
+```
+
+For each estimator and donor-pool configuration, we plot the density of signed prediction errors pooled across similarity specifications and donor-set sizes.
+
+```{r,cache=TRUE,echo=FALSE}
+theme.density <- theme_bw(base_size = 13) +
+  theme(
+    plot.subtitle = element_text(
+      face = "plain",
+      size = 12,
+      hjust = 0.5
+    ),
+    axis.title.x = element_text(
+      size = 11,
+      margin = margin(t = 8)
+    ),
+    axis.title.y = element_text(
+      size = 11,
+      vjust = 0.5,
+      margin = margin(r = 5)
+    ),
+    axis.text.x = element_text(
+      size = 9.5,
+      angle = 0,
+      hjust = 0.5,
+      vjust = 0.5
+    ),
+    axis.text.y = element_text(
+      size = 9.5
+    ),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      color = "black",
+      fill = NA,
+      linewidth = 0.5
+    ),
+    legend.position = c(0.04, 0.96),
+    legend.justification = c(0, 1),
+    legend.background = element_rect(
+      color = "black",
+      fill = "white",
+      linewidth = 0.5
+    ),
+    legend.key = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    legend.key.width = unit(0.7, "cm"),
+    legend.key.height = unit(0.65, "cm"),
+    legend.title = element_text(
+      size = 10,
+      face = "plain",
+      hjust = 0
+    ),
+    legend.text = element_text(
+      size = 10
+    ),
+    legend.spacing.y = unit(0.05, "cm"),
+    plot.margin = margin(t = 8,r = 8,b = 8,l = 8)
+  )
+
+
+# Plot 1: adjusted estimator
+vlines <- data.frame(
+  median = c(mb.1,mivw.1,mw.1),
+  label = factor(
+    c("(.1)", "(.2)", "(.3)"),
+    levels = c("(.1)", "(.2)", "(.3)"))
+)
+
+p1 <- ggplot(
+  data.frame(x = signed.pred.error.all[, 1]),
+  aes(x)
+) +
+  geom_density(
+    color = "#0072B2",
+    linewidth = 1.2,
+    fill = NA
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "black",
+    linewidth = 0.8
+  ) +
+  geom_vline(
+    data = vlines,
+    aes(xintercept = median,color = label),
+    linetype = "solid",
+    linewidth = 0.5,
+    show.legend = TRUE
+  ) +
+  scale_color_manual(
+    name = "Donor Pool",
+    values = c(
+      "(.1)" = "#D55E00",
+      "(.2)" = "#00A88F",
+      "(.3)" = "#CC79A7"
+    )
+  ) +
+  guides(
+    color = guide_legend(
+      title = "Donor Pool",
+      direction = "vertical",
+      ncol = 1,
+      override.aes = list(
+        linetype = "dashed",
+        linewidth = 1.2
+      )
+    )
+  ) +
+  scale_x_continuous(
+    breaks = scales::pretty_breaks(n = 4)
+  ) +
+  labs(
+    x = "Value",
+    y = "Frequency",
+    subtitle = expression(
+      hat(alpha)[adj]
+    )
+  ) +
+  theme.density
+
+
+# Plot 2: IVW estimator
+vlines <- data.frame(
+  median = c(mb.2,mivw.2,mw.2),
+  label = factor(
+    c("(.1)", "(.2)", "(.3)"),
+    levels = c("(.1)", "(.2)", "(.3)")
+  )
+)
+
+p2 <- ggplot(
+  data.frame(x = signed.pred.error.all[, 2]),
+  aes(x)
+) +
+  geom_density(
+    color = "#0072B2",
+    linewidth = 1.2,
+    fill = NA
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "black",
+    linewidth = 0.8
+  ) +
+  geom_vline(
+    data = vlines,
+    aes(xintercept = median,color = label),
+    linetype = "solid",
+    linewidth = 0.5,
+    show.legend = TRUE
+  ) +
+  scale_color_manual(
+    name = "Donor Pool",
+    values = c(
+      "(.1)" = "#D55E00",
+      "(.2)" = "#00A88F",
+      "(.3)" = "#CC79A7"
+    )
+  ) +
+  guides(
+    color = guide_legend(
+      title = "Donor Pool",
+      direction = "vertical",
+      ncol = 1,
+      override.aes = list(
+        linetype = "dashed",
+        linewidth = 1.2
+      )
+    )
+  ) +
+  scale_x_continuous(
+    breaks = scales::pretty_breaks(n = 4)
+  ) +
+  labs(
+    x = "Value",
+    y = "Frequency",
+    subtitle = expression(
+      hat(alpha)[IVW]
+    )
+  ) +
+  theme.density
+
+
+# Plot 3: weighted adjusted estimator
+vlines <- data.frame(
+  median = c(mb.3,mivw.3,mw.3),
+  label = factor(
+    c("(.1)", "(.2)", "(.3)"),
+    levels = c("(.1)", "(.2)", "(.3)")
+  )
+)
+
+p3 <- ggplot(
+  data.frame(x = signed.pred.error.all[, 3]),
+  aes(x)
+) +
+  geom_density(
+    color = "#0072B2",
+    linewidth = 1.2,
+    fill = NA
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "black",
+    linewidth = 0.8
+  ) +
+  geom_vline(
+    data = vlines,
+    aes(xintercept = median,color = label),
+    linetype = "solid",
+    linewidth = 0.5,
+    show.legend = TRUE
+  ) +
+  scale_color_manual(
+    name = "Donor Pool",
+    values = c(
+      "(.1)" = "#D55E00",
+      "(.2)" = "#00A88F",
+      "(.3)" = "#CC79A7"
+    )
+  ) +
+  guides(
+    color = guide_legend(
+      title = "Donor Pool",
+      direction = "vertical",
+      ncol = 1,
+      override.aes = list(
+        linetype = "dashed",
+        linewidth = 1.2
+      )
+    )
+  ) +
+  scale_x_continuous(
+    breaks = scales::pretty_breaks(n = 4)
+  ) +
+  labs(
+    x = "Value",
+    y = "Frequency",
+    subtitle = expression(
+      hat(alpha)[wadj]
+    )
+  ) +
+  theme.density
+```
+
+```{r,fig.width=10, fig.height=4,fig.cap="Density plots of signed prediction errors with solid reference lines marking the median of each shock estimator across donor pool configurations.",echo=FALSE}
+
+final_plot <- (p1 |p2 |p3) +
+  plot_layout(
+    axis_titles = "collect"
+  )
+
+print(final_plot)
+
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.5 Random donor orderings {#Random-Donors}
+
+We examine whether forecast improvements persist when we replace the TrendSim donor ranking with random orderings. We repeat this exercise for both the full donor pool and the singers-only pool to assess the role of contextual donor-pool refinement. For the weighted adjusted estimator, we continue to compute donor weights from the TrendSim distances.
+
+We first set the random seed with `set.seed(2024)` and generate a random ordering of the donors by sampling without replacement.
+
+```{r,cache=TRUE}
+#### Exclude Rihanna
+estimates.full.rnd<-estimates.full[estimates.full$name!="Rihanna",]
+
+#######################
+estimates.singers<-estimates.full.rnd[estimates.full.rnd$job=="singer",]
+
+######################################################################
+set.seed(2024) 
+
+random.estimates<-estimates.full.rnd[sample(1:nrow(estimates.full.rnd),10),] 
+random.estimates.singers<-estimates.singers[sample(1:nrow(estimates.singers),5),] 
+
+###### full 
+ran.m2024<-random.shock.estimators.fun(data=random.estimates,
+                               sim.data=weights.Ed.scale.2, 
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2024$pred.estimators
+random2024.pred.error.6th<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    random2024.pred.error.6th[i,1]<-pred.estimators[i,1]
+    random2024.pred.error.6th[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2024.pred.error.6th)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2024.pred.error.6th$Donors<-rownames(ran.m2024$donorset)
+
+###### singers
+ran.m2024.2<-random.shock.estimators.fun(data=random.estimates.singers,
+                               sim.data=weights.Ed.scale.2,
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2024.2$pred.estimators
+random2024.pred.error.6th.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    random2024.pred.error.6th.2[i,1]<-pred.estimators[i,1]
+    random2024.pred.error.6th.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2024.pred.error.6th.2)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2024.pred.error.6th.2$Donors<-rownames(ran.m2024.2$donorset)
+
+```
+
+We repeat the procedure with random seeds 2025 and 2026 and omit the repeated code to keep it short.
+
+```{r, cache=TRUE,echo=FALSE}
+######################################################################
+set.seed(2025) 
+
+random.estimates<-estimates.full.rnd[sample(1:nrow(estimates.full.rnd),10),] 
+random.estimates.singers<-estimates.singers[sample(1:nrow(estimates.singers),5),] 
+
+###### full 
+ran.m2025<-random.shock.estimators.fun(data=random.estimates,
+                               sim.data=weights.Ed.scale.2, 
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2025$pred.estimators
+random2025.pred.error.6th<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    random2025.pred.error.6th[i,1]<-pred.estimators[i,1]
+    random2025.pred.error.6th[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2025.pred.error.6th)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2025.pred.error.6th$Donors<-rownames(ran.m2025$donorset)
+
+###### singers
+ran.m2025.2<-random.shock.estimators.fun(data=random.estimates.singers,
+                               sim.data=weights.Ed.scale.2, 
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2025.2$pred.estimators
+random2025.pred.error.6th.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    random2025.pred.error.6th.2[i,1]<-pred.estimators[i,1]
+    random2025.pred.error.6th.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2025.pred.error.6th.2)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2025.pred.error.6th.2$Donors<-rownames(ran.m2025.2$donorset)
+
+######################################################################
+set.seed(2026) 
+
+random.estimates<-estimates.full.rnd[sample(1:nrow(estimates.full.rnd),10),]#12 choose x
+random.estimates.singers<-estimates.singers[
+  sample(1:nrow(estimates.singers),5),]#from 7 choose x
+
+###### full 
+ran.m2026<-random.shock.estimators.fun(data=random.estimates,
+                               sim.data=weights.Ed.scale.2, 
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2026$pred.estimators
+random2026.pred.error.6th<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  random2026.pred.error.6th[i,1]<-pred.estimators[i,1]
+  for (j in 2:ncol(pred.estimators)) {
+    random2026.pred.error.6th[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2026.pred.error.6th)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2026.pred.error.6th$Donors<-rownames(ran.m2026$donorset)
+
+###### singers
+ran.m2026.2<-random.shock.estimators.fun(data=random.estimates.singers,
+                               sim.data=weights.Ed.scale.2, 
+                               pred.nothing=pred.nothing)
+
+pred.estimators<-ran.m2026.2$pred.estimators
+random2026.pred.error.6th.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    random2026.pred.error.6th.2[i,1]<-pred.estimators[i,1]
+    random2026.pred.error.6th.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(random2026.pred.error.6th.2)<-c("Donors",
+                                  "alpha_adj","alpha_IVW","alpha_wadj")
+random2026.pred.error.6th.2$Donors<-rownames(ran.m2026.2$donorset)
+```
+
+The results below use $\mathrm{Random2024}$, $\mathrm{Random2025}$, and $\mathrm{Random2026}$ to denote the three random donor orderings. The number after $\mathrm{Random}$ indicates the seed passed to R’s `set.seed()` function before generating each ordering.
+
+```{r,results = "asis",echo=FALSE}
+table18.24<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(random2024.pred.error.6th, max(nrow(random2024.pred.error.6th),nrow(random2024.pred.error.6th.2))), 
+            " " = rep("", max(nrow(random2024.pred.error.6th),nrow(random2024.pred.error.6th.2))), 
+            pad.df(random2024.pred.error.6th.2, max(nrow(random2024.pred.error.6th),nrow(random2024.pred.error.6th.2)))),
+        0.0247,"Random2024"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table18.24, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on methodology Random2024 where each row's shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table18<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(random2025.pred.error.6th, max(nrow(random2025.pred.error.6th),nrow(random2025.pred.error.6th.2))), 
+            " " = rep("", max(nrow(random2025.pred.error.6th),nrow(random2025.pred.error.6th.2))), 
+            pad.df(random2025.pred.error.6th.2, max(nrow(random2025.pred.error.6th),nrow(random2025.pred.error.6th.2)))),
+        0.0247,"Random2025"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table18, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on methodology Random2025 where each row's shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+```{r,results = "asis",echo=FALSE}
+table18.26<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(random2026.pred.error.6th, max(nrow(random2026.pred.error.6th),nrow(random2026.pred.error.6th.2))), 
+            " " = rep("", max(nrow(random2026.pred.error.6th),nrow(random2026.pred.error.6th.2))), 
+            pad.df(random2026.pred.error.6th.2, max(nrow(random2026.pred.error.6th),nrow(random2026.pred.error.6th.2)))),
+        0.0247,"Random2026"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table18.26, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on methodology Random2026 where each row's shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.6  Including Rihanna in the donor pool {#Rihanna}
+
+As discussed in Section 1.1, we excluded Rihanna from the primary analysis because Puma’s quarterly revenue series has missing observations in her fitting window. Here, we assess how including her in the donor pool affects the adjusted forecasts.
+
+Rihanna released her collection with Puma in September 2015, so we treat the quarter ending September 30, 2015, as the shock quarter. In `Puma.final`, the original four-year fitting window runs from June 30, 2011, through June 30, 2015. Because some quarterly revenue observations are missing in 2011, we use a shorter window from December 31, 2012, through June 30, 2015. This leaves 11 quarterly observations for model fitting, so a simpler model may be needed to limit overfitting.
+
+**Note:** The `auto.fit` function computes the Ljung-Box statistic for lags up to 12. Rihanna’s fitting window contains only 11 quarterly observations, so the maximum available lag is 10. For Rihanna, we use `auto.fit2`, which differs from `auto.fit` only in setting the maximum lag to 10.
+
+```{r,results='hide', cache=TRUE,echo=FALSE}
+#### Rihanna: Sep 2015 Puma => 09.30.2015 quarter ####  No available data for 2011
+results.Rihanna<-grid.search.sarima(ts.fit.Rihanna$Y,ts.fit.Rihanna,xreg="start_day")
+results.Rihanna.restricted<-results.Rihanna[which(results.Rihanna$p+results.Rihanna$q+
+                                                results.Rihanna$P+results.Rihanna$Q<=4),]
+
+auto.fit.2(dataset=ts.fit.Rihanna,data=results.Rihanna.restricted[1:3,])
+ 
+model.Rihanna<-sarima(as.numeric(ts.fit.Rihanna$Y),0, 0, 0, 1, 1, 0, 4, #AICc = -2.345991
+                      xreg=ts.fit.Rihanna[,c(4)], details = FALSE)
+
+Rihanna.effect2<-model.Rihanna$t.table[nrow(model.Rihanna$t.table),1:2] #-0.2249 // 0.0189
+```
+
+```{r,results='hide', cache=TRUE,echo=FALSE}
+Rihanna.effect2[2]<-Rihanna.effect2[2]^2
+estimates.full[rownames(estimates.full) == "Rihanna", c("alpha_hat","var")]<-Rihanna.effect2 
+```
+
+```{r,echo=FALSE,results='asis'}
+tbl.3 <- estimates.full
+raw_headers <- c("donor", "$\\hat{\\alpha}_i$", "variance", "company", "date", "job")
+centered_headers <- raw_headers
+center_cols <- c(2,3,5)
+centered_headers[center_cols] <- paste0("\\multicolumn{1}{c}{", centered_headers[center_cols], "}")
+
+latex.tabular.3 <- kable(
+  tbl.3,
+  format    = "latex",
+  booktabs  = TRUE,
+  row.names = FALSE,
+  linesep   = "",
+  escape    = FALSE,
+  col.names = centered_headers,
+  align     = c("l", "r", "r", "l", "l", "l")  
+)
+
+cat("
+\\begin{table}[h!]
+\\centering
+\\scalebox{0.85}{%
+", latex.tabular.3, "
+}
+\\caption{Dataset used to construct the shock estimators for Travis Scott’s effect, with Rihanna included in the donor pool.}
+\\end{table}
+")
+```
+
+We include Rihanna in the full donor pool $(.1)$ and the singers-only pool $(.2)$. Because we judged her substantially more popular than Travis Scott, we exclude both Rihanna and Drake from the most restrictive pool $(.3)$. The results are presented below.
+
+```{r, results='hide', cache=TRUE,echo=FALSE}
+#############################
+mR.3.ZO<-shock.estimators(data=estimates.full, 
+                        sim.data=weights.Ed.scale.2,  
+                        exclude.job=NULL,                     
+                        exclude.name=NULL,                         
+                        method="weights",
+                        later.than.date=NA,                         
+                        pred.nothing=pred.nothing)
+
+pred.estimators<-mR.3.ZO$pred.estimators
+pred.error.R.3rd.ZO<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.R.3rd.ZO[i,1]<-pred.estimators[i,1]
+    pred.error.R.3rd.ZO[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.R.3rd.ZO)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+
+pred.error.R.3rd.ZO$Donors<-rownames(mR.3.ZO$donorset)
+
+mR.3.ZO.2<-shock.estimators(data=estimates.full, 
+                          sim.data=weights.Ed.scale.2, 
+                          exclude.job=c("athlete","actor"),                    
+                          exclude.name=NULL,                         
+                          method="weights",
+                          later.than.date=NA,                         
+                          pred.nothing=pred.nothing)
+
+pred.estimators<-mR.3.ZO.2$pred.estimators
+pred.error.R.3rd.ZO.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.R.3rd.ZO.2[i,1]<-pred.estimators[i,1]
+    pred.error.R.3rd.ZO.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.R.3rd.ZO.2)<-c("Donors",
+                                 "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.R.3rd.ZO.2$Donors<-rownames(mR.3.ZO.2$donorset)
+
+mR.3.ZO.3<-shock.estimators(data=estimates.full, 
+                          sim.data=weights.Ed.scale.2,  
+                          exclude.job=c("athlete","actor"),                     
+                          exclude.name=c("Drake", "Rihanna"),                      
+                          method="weights",
+                          later.than.date=NA,                         
+                          pred.nothing=pred.nothing)
+
+pred.estimators<-mR.3.ZO.3$pred.estimators
+pred.error.R.3rd.ZO.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.R.3rd.ZO.3[i,1]<-pred.estimators[i,1]
+    pred.error.R.3rd.ZO.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.R.3rd.ZO.3)<-c("Donors",
+                                 "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.R.3rd.ZO.3$Donors<-rownames(mR.3.ZO.3$donorset)
+```
+
+```{=latex}
+\renewcommand{\arraystretch}{0.9}
+```
+
+```{r,results = "asis",echo=FALSE}
+tableR4<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.R.3rd.ZO, max(nrow(pred.error.R.3rd.ZO),nrow(pred.error.R.3rd.ZO.2),nrow(pred.error.R.3rd.ZO.3))), 
+            " " = rep("", max(nrow(pred.error.R.3rd.ZO),nrow(pred.error.R.3rd.ZO.2),nrow(pred.error.R.3rd.ZO.3))), 
+            pad.df(pred.error.R.3rd.ZO.2, max(nrow(pred.error.R.3rd.ZO),nrow(pred.error.R.3rd.ZO.2),nrow(pred.error.R.3rd.ZO.3))),
+            " " = rep("", max(nrow(pred.error.R.3rd.ZO),nrow(pred.error.R.3rd.ZO.2),nrow(pred.error.R.3rd.ZO.3))), 
+            pad.df(pred.error.R.3rd.ZO.3, max(nrow(pred.error.R.3rd.ZO),nrow(pred.error.R.3rd.ZO.2),nrow(pred.error.R.3rd.ZO.3)))),
+        0.0247,"TrendSim.Rihanna"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", tableR4, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error including Rihanna based on the TrendSim methodology where each row's shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.7 Full-sample fitting window {#All-Year-Window}
+
+The target model fitted to the most recent four years of data forecasts revenue growth of 2.53%, about 2.5 percentage points below the observed growth of 5%. To assess whether a longer fitting window improves forecast accuracy, we refit the model using all quarterly observations available before the target quarter and compare the resulting absolute prediction error with the original error of $0.0247$.
+
+```{r, results='hide',fig.show='hide',cache=TRUE}
+Nike.train.all<-Nike.final[which(Nike.final$date=="11.30.2017"):nrow(Nike.final),]
+Nike.train.all<-Nike.train.all[-1,]
+Nike.test.all<-Nike.final[which(Nike.final$date=="11.30.2017"),]
+
+x.all<-Nike.train.all
+x.test.all<-Nike.final[which(Nike.final$date=="11.30.2017"),]
+x.all$date<-as.Date(x.all$date,"%m.%d.%Y")
+Nike.train.fit.full.window<-xts(x.all,order.by=x.all$date)
+
+results_pred_nothing_all_year<-
+  grid.search.sarima.pred.nothing(Nike.train.fit.full.window$Y, Nike.train.fit.full.window)
+
+results_pred_nothing_all_year.restricted<-results_pred_nothing_all_year[
+  which(results_pred_nothing_all_year$p+results_pred_nothing_all_year$q+
+          results_pred_nothing_all_year$P+results_pred_nothing_all_year$Q<=4),]
+
+auto.fit(dataset=Nike.train.fit.full.window,
+         data=results_pred_nothing_all_year.restricted[1:30,]) 
+
+sarima(as.numeric(Nike.train.fit.full.window$Y),0, 1, 3, 0, 1, 1, 4 ,details = FALSE)
+
+sarima.for(as.ts(as.numeric(Nike.train.fit.full.window$Y)),n.ahead=1,0, 1, 3, 0, 1, 1, 4) 
+```
+
+
+```{r, fig.width = 8, fig.height = 4.5, fig.cap="Nike quarterly revenue (% increase), showing the observed value and the unadjusted predicted value for the February 2018 quarter.", echo=FALSE}
+dat.pl <- Nike.final[
+  which(Nike.final$date == "11.30.2017"):nrow(Nike.final),
+]
+
+dat.pl$date <- as.Date(dat.pl$date, "%m.%d.%Y")
+
+p.nike <- ggplot(
+  dat.pl,
+  aes(x = date, y = percentage)
+) +
+  geom_line(
+    linewidth = 0.8
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2018-02-28"),
+    y = 0.05,
+    color = "black"
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2018-02-28"),
+    y = 0.007593672,
+    color = "#D55E00"
+  ) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2017-11-30"),
+      y = -0.057,
+      xend = as.Date("2018-02-28"),
+      yend = 0.05,
+      colour = "true value",
+      linetype = "true value"
+    ),
+    inherit.aes = FALSE
+  ) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2017-11-30"),
+      y = -0.057,
+      xend = as.Date("2018-02-28"),
+      yend = 0.007593672,
+      colour = "unadjusted prediction",
+      linetype = "unadjusted prediction"
+    ),
+    inherit.aes = FALSE
+  ) +
+  labs(
+    title = "Nike quarterly revenue (% increase)",
+    x = "Date",
+    y = "% increase"
+  ) +
+  scale_color_manual(
+    values = c(
+      "unadjusted prediction" = "#D55E00",
+      "true value" = "black"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "unadjusted prediction" = "solid",
+      "true value" = "dotted"
+    )
+  ) +
+  guides(
+    color = guide_legend("Legend"),
+    linetype = guide_legend("Legend")
+  ) +
+  theme_bw(
+    base_size = 13
+  ) +
+  theme(
+    plot.title = element_text(
+      size = 12,
+      face = "plain",
+      hjust = 0.5
+    ),
+    axis.title.x = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(t = 8)
+    ),
+    axis.title.y = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(r = 5)
+    ),
+    axis.text.x = element_text(size = 9.5),
+    axis.text.y = element_text(size = 9.5),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      color = "black",
+      fill = NA,
+      linewidth = 0.5
+    ),
+    legend.position = "right",
+    legend.background = element_blank(),
+    legend.key = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    legend.title = element_text(
+      size = 10,
+      face = "plain"
+    ),
+    legend.text = element_text(size = 10),
+    legend.key.width = unit(0.8, "cm"),
+    legend.key.height = unit(0.4, "cm"),
+    plot.margin = margin(
+      t = 8,
+      r = 8,
+      b = 8,
+      l = 8
+    )
+  )
+
+print(p.nike)
+```
+
+Using the full pre-shock history, we obtain a forecast of $0.0076$. Relative to the observed revenue growth of $0.05$, the absolute prediction error increases from $0.0247$ under the four-year window to $0.0424$. For this quarter, the shorter window therefore gives a more accurate baseline forecast.
+
+One concern with a longer fitting window is that older observations may reflect different patterns of consumer behavior or economic conditions.
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.8  Kylie Jenner as a target with a misspecified donor pool {#Kylie}
+
+We use Kylie Jenner’s collaboration to illustrate a limitation of donor donor selection when the pool contains no prior collaborations involving influencers. We select the new target using four criteria:
+
+\begin{itemize}
+\item The collaboration must have taken place after December 2017 so that Travis Scott’s estimated shock effect is available for use.
+\item The collaboration must have taken place before January 2020, our cutoff for the pre-pandemic period.
+\item The target must not have signed with Nike.
+\item The target must not be a singer.
+\end{itemize}
+
+Kylie Jenner meets all four criteria. We begin with the same donor pool used for Travis Scott and apply the four-year eligibility rule described in Section 1.1.1. For Kylie Jenner’s collaboration, this rule excludes donors whose releases occurred before 2015. The resulting pool contains no prior influencer collaborations, leaving no donor who matches Jenner on that characteristic.
+
+```{r,cache=TRUE, results='hide',fig.show='hide'}
+######## pred nothing ######
+Adidas.train<-Adidas.final[
+  which(Adidas.final$date=="12.31.2018"):which(Adidas.final$date=="12.31.2014"),]
+Adidas.train<-Adidas.train[-1,]
+Adidas.test<-Adidas.final[which(Adidas.final$date=="12.31.2018"),] # true value 0.124
+
+x.2<-Adidas.train
+x.2$date<-as.Date(x.2$date,"%m.%d.%Y")
+Adidas.train.fit<-xts(x.2,order.by=x.2$date)
+
+results_pred_nothing.Kylie<-grid.search.sarima.pred.nothing(Adidas.train.fit$Y,Adidas.train.fit)
+
+results_pred_nothing.Kylie.restricted<-results_pred_nothing.Kylie[
+  which(results_pred_nothing.Kylie$p+results_pred_nothing.Kylie$q+
+          results_pred_nothing.Kylie$P+results_pred_nothing.Kylie$Q<=4),] 
+
+auto.fit(dataset=Adidas.train.fit,data=results_pred_nothing.Kylie.restricted[1:3,]) 
+
+sarima(as.numeric(Adidas.train.fit$Y),1, 0, 0, 0, 1, 0, 4,details = FALSE)
+
+sarima.for(as.ts(as.numeric(Adidas.train.fit$Y)),n.ahead=1,1, 0, 0, 0, 1, 0, 4) #0.08038765
+
+pred.nothing.Kylie<- 
+  sarima.for(as.ts(as.numeric(Adidas.train.fit$Y)),n.ahead=1,1, 0, 0, 0, 1, 0, 4)$pred[1]  
+```
+
+```{r,fig.width = 8, fig.height = 4.5, fig.cap="Adidas quarterly revenue (% increase), showing the observed value and the unadjusted predicted value for the March 2019 quarter", echo=FALSE}
+dat.pl <- Adidas.final[
+  which(Adidas.final$date == "12.31.2018"):which(Adidas.final$date == "12.31.2014"),
+]
+
+dat.pl$date <- as.Date(dat.pl$date, "%m.%d.%Y")
+
+p.adidas <- ggplot(
+  dat.pl,
+  aes(x = date, y = percentage)
+) +
+  geom_line(
+    linewidth = 0.8
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2019-03-31"),
+    y = 0.124,
+    color = "black"
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2019-03-31"),
+    y = 0.1655667,
+    color = "#D55E00"
+  ) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2018-12-31"),
+      y = -0.109,
+      xend = as.Date("2019-03-31"),
+      yend = 0.124,
+      colour = "true value",
+      linetype = "true value"
+    ),
+    inherit.aes = FALSE
+  ) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2018-12-31"),
+      y = -0.109,
+      xend = as.Date("2019-03-31"),
+      yend = 0.1655667,
+      colour = "unadjusted prediction",
+      linetype = "unadjusted prediction"
+    ),
+    inherit.aes = FALSE
+  ) +
+  labs(
+    title = "Adidas quarterly revenue (% increase)",
+    x = "Date",
+    y = "% increase"
+  ) +
+  scale_color_manual(
+    values = c(
+      "unadjusted prediction" = "#D55E00",
+      "true value" = "black"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "unadjusted prediction" = "solid",
+      "true value" = "dotted"
+    )
+  ) +
+  guides(
+    color = guide_legend("Legend"),
+    linetype = guide_legend("Legend")
+  ) +
+  theme_bw(
+    base_size = 13
+  ) +
+  theme(
+    plot.title = element_text(
+      size = 12,
+      face = "plain",
+      hjust = 0.5
+    ),
+    axis.title.x = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(t = 8)
+    ),
+    axis.title.y = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(r = 5)
+    ),
+    axis.text.x = element_text(size = 9.5),
+    axis.text.y = element_text(size = 9.5),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      color = "black",
+      fill = NA,
+      linewidth = 0.5
+    ),
+    legend.position = "right",
+    legend.background = element_blank(),
+    legend.key = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    legend.title = element_text(
+      size = 10,
+      face = "plain"
+    ),
+    legend.text = element_text(size = 10),
+    legend.key.width = unit(0.8, "cm"),
+    legend.key.height = unit(0.4, "cm"),
+    plot.margin = margin(
+      t = 8,
+      r = 8,
+      b = 8,
+      l = 8
+    )
+  )
+
+print(p.adidas)
+```
+
+For Kylie Jenner’s collaboration, the unadjusted forecast is $0.0804$ and the observed revenue growth is $0.124$, yielding an absolute prediction error of $0.0436$.
+
+We follow the same procedure as in the Travis Scott example to compute the three shock-effect estimates under TrendSim. We report the resulting absolute prediction errors below and omit the repeated code.
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+################## Kylie Jenner March 2019 #March 2019 --> Collab effect in March 2019
+
+################# Travis Scoot effect estimator ########
+ts.fit.Travis<-data.for.fitting(data=Nike.final,
+                       from.date="11.30.2017",
+                       to.date="11.30.2013")
+
+results.Travis<-grid.search.sarima(ts.fit.Travis$Y, ts.fit.Travis, xreg_names = "start_day")
+results.Travis.restricted<-results.Travis[
+  which(results.Travis$p+results.Travis$q+results.Travis$P+results.Travis$Q<=4),]
+auto.fit(dataset=ts.fit.Travis,data=results.Travis.restricted[1:3,]) 
+
+model.Travis<-sarima(as.numeric(ts.fit.Travis$Y),0, 0, 0, 0, 1, 1, 4, #AICc = -3.810421
+                     xreg=ts.fit.Travis[,c(4)],details = FALSE)
+
+Travis.effect2<-model.Travis$t.table[nrow(model.Travis$t.table),1:2] # 0.0072 // 0.0244 
+```
+
+```{r,cache=TRUE, echo=FALSE}
+######################### shock estimators ######################### 
+estimates.Kylie <- rbind(Travis.effect2, Kanye.effect2, Drake.effect2,
+                         Russel.W.effect2,Pusha.T.effect2,
+                         Damian.L.effect2,Rita.O.effect2,Weeknd.effect2,Rihanna.effect2,
+                         Dwayne.J.effect2,Tom.B.effect2,Stephen.C.effect2)
+estimates.Kylie[, 2] <- estimates.Kylie[, 2] ^ 2
+colnames(estimates.Kylie) <- c("alpha_hat", "var")
+rownames(estimates.Kylie) <- c("Travis","Kanye","Drake","Russell W.","Pusha T.",
+                          "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                          "Tom B.","Stephen C.")
+
+######################## Travis Scott Popularity as DONOR ########################
+Travis.Scott<- read.csv("~/Desktop/Paper/Google Trends/Travis Scott.csv", 
+                        dec=",", comment.char="#")
+
+T.Scott.final<-rescale.popularity.curves(Travis.Scott,from="2016/12", to="2017/12")
+
+########## popularity Kylie #############
+Kylie <- read.csv("~/Desktop/Paper/report/Kylie.csv", 
+                  dec=",", comment.char="#")
+
+Kylie.final<-rescale.popularity.curves(Kylie,from="2018/01", to="2019/01")
+
+################ Frechet distance 
+x<-0:12
+real<-matrix(c(x,Kylie.final$pop),nrow(Kylie.final))
+travis<-matrix(c(x,T.Scott.final$pop),nrow(T.Scott.final))
+d.l.<-matrix(c(x,D.Lillard.final$pop),nrow(D.Lillard.final))
+drake<-matrix(c(x,Drake.final$pop),nrow(Drake.final))
+d.j.<-matrix(c(x,D.Johnson.final$pop),nrow(D.Johnson.final))
+kanye<-matrix(c(x,Kanye.final$pop),nrow(Kanye.final))
+p.t<-matrix(c(x,Pusha.T.final$pop),nrow(Pusha.T.final))
+rihanna<-matrix(c(x,Rihanna.final$pop),nrow(Rihanna.final))
+r.o.<-matrix(c(x,R.Ora.final$pop),nrow(R.Ora.final))
+r.w<-matrix(c(x,R.Wilson.final$pop),nrow(R.Wilson.final))
+s.c.<-matrix(c(x,S.Curry.final$pop),nrow(S.Curry.final))
+t.b.<-matrix(c(x,T.Brady.final$pop),nrow(T.Brady.final))
+weeknd<-matrix(c(x,Weeknd.final$pop),nrow(Weeknd.final))
+
+data<-list(real,d.l.,drake,d.j.,kanye,p.t,rihanna,r.o.,r.w,s.c.,t.b.,weeknd,travis)
+names<-c("real","Damian L.","Drake","Dwayne J.","Kanye",
+         "Pusha T.","Rihanna",
+         "Rita O.","Russell W.","Stephen C.","Tom B.","Weeknd","Travis")
+Fr.dis.Kylie<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Fr.dis.Kylie)) {
+  Fr.dis.Kylie[i,2]<-round(Frechet(data[[i]],real),2)
+}
+
+############# Edit distance
+Ed.dis.Kylie<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Kylie)) {
+  Ed.dis.Kylie[i,2]<-round(EditDist(data[[i]],real),2) 
+}
+
+############### scale the data
+real.new<-scale.data.function(real)
+d.l.new<-scale.data.function(d.l.)
+drake.new<-scale.data.function(drake)
+d.j.new<-scale.data.function(d.j.)
+kanye.new<-scale.data.function(kanye)
+p.t.new<-scale.data.function(p.t)
+rihanna.new<-scale.data.function(rihanna)
+r.o.new<-scale.data.function(r.o.)
+r.w.new<-scale.data.function(r.w)
+s.c.new<-scale.data.function(s.c.)
+t.b.new<-scale.data.function(t.b.)
+weeknd.new<-scale.data.function(weeknd)
+travis.new<-scale.data.function(travis)
+
+data.new<-list(real.new,d.l.new,drake.new,d.j.new,
+           kanye.new,p.t.new,rihanna.new,
+           r.o.new,r.w.new,s.c.new,t.b.new,weeknd.new,travis.new)
+
+names<-c("real","Damian L.","Drake","Dwayne J.","Kanye",
+         "Pusha T.","Rihanna",
+         "Rita O.","Russell W.","Stephen C.","Tom B.","Weeknd","Travis")
+
+############# Edit distance on scaled data
+Ed.dis.Kylie.scale<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Kylie.scale)) {
+  Ed.dis.Kylie.scale[i,2]<-round(EditDist(data.new[[i]],real.new,2),2) 
+}
+
+############ Zoom-out
+f1<-list()
+for (i in 1:13) {
+  f1[[i]]<-data.new[[i]][,2]
+}
+for (j in 1:13) {
+  rd<-data.new[[j]][,2]
+  for (i  in 2:13) {
+    if(abs(f1[[j]][i-1]-rd[i])<0.5){
+      f1[[j]][i]<-f1[[j]][i-1]
+    }else{
+      f1[[j]][i]<-rd[i]
+    }
+  }
+}
+for (i in 1:length(f1)) {
+  f1[[i]]<-rle(f1[[i]])$values
+}
+Ed.dis.Kylie.scale.2<-data.frame(name=names,distance=NA)
+
+for (i in 1:nrow(Ed.dis.Kylie.scale.2)) {
+  Ed.dis.Kylie.scale.2[i,2]<-round(EditDist(as.matrix(f1[[i]]),as.matrix(f1[[1]]),2),2) 
+}
+```
+
+```{r,results='asis',echo=FALSE}
+cat("
+\\begin{table}[h!]
+\\centering
+\\begin{minipage}{0.23\\linewidth}
+\\centering
+\\textbf{Frechet Dist.}\\\\[0.5em]
+", kable(Fr.dis.Kylie[order(Fr.dis.Kylie$distance,decreasing = F),], 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}\\hspace{0.01\\linewidth}
+\\begin{minipage}{0.23\\linewidth}
+\\centering
+\\textbf{Edit Dist.}\\\\[0.5em]
+", kable(Ed.dis.Kylie[order(Ed.dis.Kylie$distance, decreasing = F),], 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}\\hspace{0.01\\linewidth}
+\\begin{minipage}{0.23\\linewidth}
+\\centering
+\\textbf{E.D. Scaled data}\\\\[0.5em]
+", kable(Ed.dis.Kylie.scale[order(Ed.dis.Kylie.scale$distance, decreasing = F),], 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}\\hspace{0.01\\linewidth}
+\\begin{minipage}{0.23\\linewidth}
+\\centering
+\\textbf{E.D. ZO-data}\\\\[0.5em]
+", kable(Ed.dis.Kylie.scale.2[order(Ed.dis.Kylie.scale.2$distance, decreasing = F),], 
+         format = "latex", booktabs = TRUE,row.names = FALSE), "
+\\end{minipage}
+\\captionsetup{width=\\textwidth}
+\\caption{Fréchet distance and edit distance calculated on the raw popularity data, followed by edit distance calculated on the scaled and ZO-transformed popularity data (from left to right).}
+\\end{table}
+")
+```
+
+```{r, echo=FALSE}
+########################### dataset ############# 
+estimates.full.Kylie <- estimates.Kylie
+donor.names.Kylie<-name <- c("Travis","Kanye","Drake","Russell W.",
+                         "Pusha T.","Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                         "Tom B.","Stephen C.")
+estimates.full.Kylie<-data.frame(name=donor.names.Kylie, estimates.full.Kylie)
+estimates.full.Kylie$company<-c("Nike","Nike","Nike","Nike",
+                          "Adidas","Adidas","Adidas","Puma","Puma","UA","UA","UA")
+estimates.full.Kylie$date<-c("11.30.2017","11.30.2013","08.31.2015","08.31.2016",
+                       "11.30.2014","12.31.2014","06.30.2014","06.30.2017","06.30.2015",
+                       "03.31.2017","06.30.2017","12.31.2014")
+
+rownames(estimates.full.Kylie)<-estimates.full.Kylie$name
+estimates.full.Kylie$job<-c("singer", "singer","singer", "athlete", 
+                      "singer", "athlete", "singer",
+                      "singer","singer","actor", 
+                      "athlete", "athlete")
+```
+
+```{r,echo=FALSE,results='asis'}
+tbl.4 <- estimates.full.Kylie
+raw_headers <- c("donor", "$\\hat{\\alpha}_i$", "variance", "company", "date", "job")
+centered_headers <- raw_headers
+center_cols <- c(2,3,5)
+centered_headers[center_cols] <- paste0("\\multicolumn{1}{c}{", centered_headers[center_cols], "}")
+
+latex.tabular.4 <- kable(
+  tbl.4,
+  format    = "latex",
+  booktabs  = TRUE,
+  row.names = FALSE,
+  linesep   = "",
+  escape    = FALSE,
+  col.names = centered_headers,
+  align     = c("l", "r", "r", "l", "l", "l") 
+)
+
+cat("
+\\begin{table}[h!]
+\\centering
+\\scalebox{0.85}{%
+", latex.tabular.4, "
+}
+\\caption{Dataset used to construct the shock estimators for Kylie Jenner’s effect, including the donor-specific shock effect estimates $\\hat{\\alpha}_i$ used in the estimator.}
+\\end{table}
+")
+```
+
+```{r, results='hide', echo=FALSE}
+############################# ZO edit ############# 
+weights.Ed.dis.Kylie.scale.2=data.frame(name=Ed.dis.Kylie.scale.2$name,weights=1/Ed.dis.Kylie.scale.2$distance)
+
+ky.m.ZO<-shock.estimators(data=estimates.full.Kylie, 
+                    sim.data=weights.Ed.dis.Kylie.scale.2,  
+                    exclude.job=NULL,                     
+                    exclude.name="Rihanna",                         
+                    method="weights",
+                    later.than.date=2015,                        
+                    pred.nothing=pred.nothing.Kylie)
+
+pred.estimators<-ky.m.ZO$pred.estimators
+Kylie.pred.error.ZO<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    Kylie.pred.error.ZO[i,1]<-pred.estimators[i,1]
+    Kylie.pred.error.ZO[i,j]<-round(abs(pred.estimators[i,j]-0.124),4)
+  }
+}
+colnames(Kylie.pred.error.ZO)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+Kylie.pred.error.ZO$Donors<-rownames(ky.m.ZO$donorset)
+
+############# ZO.2 #############
+ky.m.ZO.2<-shock.estimators(data=estimates.full.Kylie, 
+                    sim.data=weights.Ed.dis.Kylie.scale.2,  
+                    exclude.job="athlete",                     
+                    exclude.name="Rihanna",                         
+                    method="weights",
+                    later.than.date=2015,                         
+                    pred.nothing=pred.nothing.Kylie)
+
+pred.estimators<-ky.m.ZO.2$pred.estimators
+Kylie.pred.error.ZO.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    Kylie.pred.error.ZO.2[i,1]<-pred.estimators[i,1]
+    Kylie.pred.error.ZO.2[i,j]<-round(abs(pred.estimators[i,j]-0.124),4)
+  }
+}
+colnames(Kylie.pred.error.ZO.2)<-c("Donors",
+                               "alpha_adj","alpha_IVW","alpha_wadj")
+Kylie.pred.error.ZO.2$Donors<-rownames(ky.m.ZO.2$donorset)
+```
+
+Because the donor pool contains no prior influencer collaborations, we use occupation to refine the pool for Kylie Jenner. We retain actors and singers in the $(.2)$ pool on the assumption that their popularity patterns may more closely resemble Jenner’s than those of athletes. We do not define a $(.3)$ pool because we have no additional criterion for identifying more comparable donors among the remaining actors and singers.
+
+```{r,results = "asis",echo=FALSE}
+table11<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(Kylie.pred.error.ZO, max(nrow(Kylie.pred.error.ZO),nrow(Kylie.pred.error.ZO.2))), 
+            " " = rep("", max(nrow(Kylie.pred.error.ZO),nrow(Kylie.pred.error.ZO.2))), 
+            pad.df(Kylie.pred.error.ZO.2, max(nrow(Kylie.pred.error.ZO),nrow(Kylie.pred.error.ZO.2)))),
+        0.0436,"TrendSim.Kylie"
+      )[[1]]
+    )
+  )
+cat("
+\\begin{center}
+", table11, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error for Kylie Jenner based on TrendSim methodology where each row's shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.9  Investigation of AR(1) models {#Using-Ar-Models}
+
+@lin2021 used autoregressive models with covariates for post-shock forecasting, with particular emphasis on the AR(1) specification. Figure 1 in Section 1 shows signs of seasonality in all four time series. Within a four-year fitting window, however, the seasonal pattern may be weak enough for a simpler AR(1) model to provide an adequate fit. We examine that possibility here.
+
+The candidate models in Section 1.3 included AR(1) specifications and allowed for no seasonal differencing ($D=0$). AICc did not favor the AR(1) specification for any donor. For illustration, we use the fitted AR(1) models to estimate each donor’s shock effect and an AR(1) target model to compute the unadjusted one-step-ahead forecast. Of the twelve AR(1) models, only Damian Lillard’s passed the diagnostic checks. Taken together, the AICc results and diagnostics provide little support for using AR(1) models throughout this application.
+
+```{r,results='hide',cache=TRUE}
+#### Drake: Sep 2015 Nike =>  ####
+results.Drake.AR1<-results.Drake[
+  which(results.Drake$d+results.Drake$q+results.Drake$P+results.Drake$D+results.Drake$Q==0),] 
+
+results.Drake.AR1<-results.Drake.AR1[which(results.Drake.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Drake,data=results.Drake.AR1) # didn't pass
+
+model.Drake.ar1<-sarima(as.numeric(ts.fit.Drake$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Drake[,c(4)],details = FALSE)
+
+Drake.ar1<-model.Drake.ar1$t.table["start_day",1:2]
+
+```
+
+We follow the same procedure for the remaining donors and omit the repeated code.
+
+```{r,results='hide',cache=TRUE, fig.show='hide',echo=FALSE}
+############### fit AR(1) 
+#### Kanye: Feb 2014 Nike => 02.28.2014 quarter ####
+results.Kanye.AR1<-results.Kanye[
+  which(results.Kanye$d+results.Kanye$q+results.Kanye$P+results.Kanye$D+results.Kanye$Q==0),] 
+
+results.Kanye.AR1<-results.Kanye.AR1[which(results.Kanye.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Kanye,data=results.Kanye.AR1) # didn't pass
+
+model.Kanye.ar1<-sarima(as.numeric(ts.fit.Kanye$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Kanye[,c(4)],details = FALSE)
+
+Kanye.ar1<-model.Kanye.ar1$t.table["start_day",1:2]
+
+#### Weeknd: Aug 2017 Puma => 09.30.2017 quarter ######
+results.Weeknd.AR1<-results.Weeknd[
+  which(results.Weeknd$d+results.Weeknd$q+results.Weeknd$P+results.Weeknd$D+results.Weeknd$Q==0),] 
+
+results.Weeknd.AR1<-results.Weeknd.AR1[which(results.Weeknd.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Weeknd,data=results.Weeknd.AR1) # didn't pass
+
+model.Weeknd.ar1<-sarima(as.numeric(ts.fit.Weeknd$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Weeknd[,c(4)],details = FALSE)
+
+Weeknd.ar1<-model.Weeknd.ar1$t.table["start_day",1:2]
+
+#### Russel Wilson: Nov 2016 Nike => 11.30.2016 quarter ####  
+results.Russell.AR1<-results.Russell[
+  which(results.Russell$d+results.Russell$q+results.Russell$P+results.Russell$D+results.Russell$Q==0),] 
+
+results.Russell.AR1<-results.Russell.AR1[which(results.Russell.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Russell,data=results.Russell.AR1) # didn't pass
+
+model.Russell.ar1<-sarima(as.numeric(ts.fit.Russell$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Russell[,c(4)],details = FALSE)
+
+Russell.ar1<-model.Russell.ar1$t.table["start_day",1:2]
+
+#### Pusha T: Dec 2014 Nike => 02.28.2015 quarter ####  
+results.Pusha.AR1<-results.Pusha[
+  which(results.Pusha$d+results.Pusha$q+results.Pusha$P+results.Pusha$D+results.Pusha$Q==0),] 
+
+results.Pusha.AR1<-results.Pusha.AR1[which(results.Pusha.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Pusha,data=results.Pusha.AR1) # didn't pass
+
+model.Pusha.ar1<-sarima(as.numeric(ts.fit.Pusha$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Pusha[,c(4)],details = FALSE)
+
+Pusha.ar1<-model.Pusha.ar1$t.table["start_day",1:2]
+
+#### Damian Lillard: Feb 2015 Adidas => 03.31.2015 quarter ####
+results.Damian.AR1<-results.Damian[
+  which(results.Damian$d+results.Damian$q+results.Damian$P+results.Damian$D+results.Damian$Q==0),] 
+
+results.Damian.AR1<-results.Damian.AR1[which(results.Damian.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Damian,data=results.Damian.AR1) # pass
+
+model.Damian.ar1<-sarima(as.numeric(ts.fit.Damian$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Damian[,c(4)],details = FALSE)
+
+Damian.ar1<-model.Damian.ar1$t.table["start_day",1:2]
+
+#### Rita Ora: Aug 2014 Adidas => 09.30.2014 quarter ####  
+results.Rita.AR1<-results.Rita[
+  which(results.Rita$d+results.Rita$q+results.Rita$P+results.Rita$D+results.Rita$Q==0),] 
+
+results.Rita.AR1<-results.Rita.AR1[which(results.Rita.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Rita,data=results.Rita.AR1) # didn't pass
+
+model.Rita.ar1<-sarima(as.numeric(ts.fit.Rita$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Rita[,c(4)],details = FALSE)
+
+Rita.ar1<-model.Rita.ar1$t.table["start_day",1:2]
+
+#### Rihanna: Sep 2015 Puma => 09.30.2015 quarter ####  
+
+Rihanna.ar1<-c(NA,NA)
+
+#### Dwayne  ####  
+results.Dwayne.AR1<-results.Dwayne[
+  which(results.Dwayne$d+results.Dwayne$q+results.Dwayne$P+results.Dwayne$D+results.Dwayne$Q==0),] 
+
+results.Dwayne.AR1<-results.Dwayne.AR1[which(results.Dwayne.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Dwayne,data=results.Dwayne.AR1) # didn't pass
+
+model.Dwayne.ar1<-sarima(as.numeric(ts.fit.Dwayne$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Dwayne[,c(4)],details = FALSE)
+
+Dwayne.ar1<-model.Dwayne.ar1$t.table["start_day",1:2]
+
+#### Tom Brady: Aug 2017 UA => 09.30.2017 quarter ####  
+results.Tom.AR1<-results.Tom[
+  which(results.Tom$d+results.Tom$q+results.Tom$P+results.Tom$D+results.Tom$Q==0),] 
+
+results.Tom.AR1<-results.Tom.AR1[which(results.Tom.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Tom,data=results.Tom.AR1) # didn't pass
+
+model.Tom.ar1<-sarima(as.numeric(ts.fit.Tom$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Tom[,c(4)],details = FALSE)
+
+Tom.ar1<-model.Tom.ar1$t.table["start_day",1:2]
+
+#### Stephen Curry: Feb 2015 UA => 03.31.2015 quarter ####  
+results.Stephen.AR1<-results.Stephen[
+  which(results.Stephen$d+results.Stephen$q+results.Stephen$P+results.Stephen$D+results.Stephen$Q==0),] 
+
+results.Stephen.AR1<-results.Stephen.AR1[which(results.Stephen.AR1$p==1),]
+
+auto.fit(dataset=ts.fit.Stephen,data=results.Stephen.AR1) # didn't pass
+
+model.Stephen.ar1<-sarima(as.numeric(ts.fit.Stephen$Y),1, 0, 0, 0, 0, 0, 4, 
+                     xreg=ts.fit.Stephen[,c(4)],details = FALSE)
+
+Stephen.ar1<-model.Stephen.ar1$t.table["start_day",1:2]
+
+#### Pred. nothing based on ar1########################
+results.Nike.train.fit.AR1<-results_pred_nothing[
+  which(results_pred_nothing$d+results_pred_nothing$q+
+          results_pred_nothing$P+results_pred_nothing$D+results_pred_nothing$Q==0),] 
+
+results.Nike.train.fit.AR1<-results.Nike.train.fit.AR1[which(results.Nike.train.fit.AR1$p==1),]
+
+auto.fit(dataset=Nike.train.fit,data=results.Nike.train.fit.AR1) # didn't pass
+
+model.Nike.train.fit<-sarima(as.numeric(Nike.train.fit$Y),1, 0, 0, 0, 0, 0, 4,details = FALSE)
+
+sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,1, 0, 0, 0, 0, 0, 4) #0.04613657
+
+pred.nothing.ar1<-sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,1, 0, 0, 0, 0, 0, 4)$pred[1]
+ar1.se <- as.numeric(sarima.for(as.ts(as.numeric(Nike.train.fit$Y)),n.ahead=1,1, 0, 0, 0, 0, 0, 4)$se[1])
+
+```
+```{r,fig.width = 8, fig.height = 4.5, fig.cap="Nike quarterly revenue (% increase), showing the observed value and the unadjusted predicted value for the February 2018 quarter.",echo=FALSE}
+
+dat.pl <- Nike.final[
+  which(Nike.final$date == "11.30.2017"):which(Nike.final$date == "11.30.2013"),
+]
+
+dat.pl$date <- as.Date(dat.pl$date, "%m.%d.%Y")
+
+p.nike.ar1 <- ggplot(
+  dat.pl,
+  aes(x = date, y = percentage)
+) +
+  geom_line(
+    linewidth = 0.8
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2018-02-28"),
+    y = 0.05,
+    color = "black"
+  ) +
+  annotate(
+    "point",
+    x = as.Date("2018-02-28"),
+    y = 0.04613657,
+    color = "#D55E00"
+  ) +
+  annotate(
+  "errorbar",
+  x = as.Date("2018-02-28"),
+  ymin = pred.nothing.ar1 - 1.96 * ar1.se,
+  ymax = pred.nothing.ar1 + 1.96 * ar1.se,
+  width = 12,
+  colour = "#D55E00",
+  linewidth = 0.7
+) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2017-11-30"),
+      y = -0.057,
+      xend = as.Date("2018-02-28"),
+      yend = 0.05,
+      colour = "true value",
+      linetype = "true value"
+    ),
+    inherit.aes = FALSE
+  ) +
+  geom_segment(
+    data = data.frame(id = 1),
+    aes(
+      x = as.Date("2017-11-30"),
+      y = -0.057,
+      xend = as.Date("2018-02-28"),
+      yend = 0.04613657,
+      colour = "AR(1) unadjusted prediction",
+      linetype = "AR(1) unadjusted prediction"
+    ),
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Date",
+    y = "% increase"
+  ) +
+  scale_color_manual(
+    values = c(
+      "AR(1) unadjusted prediction" = "#D55E00",
+      "true value" = "black"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "AR(1) unadjusted prediction" = "solid",
+      "true value" = "dotted"
+    )
+  ) +
+  guides(
+    color = guide_legend("Legend"),
+    linetype = guide_legend("Legend")
+  ) +
+  theme_bw(
+    base_size = 13
+  ) +
+  theme(
+    axis.title.x = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(t = 8)
+    ),
+    axis.title.y = element_text(
+      size = 11,
+      face = "plain",
+      margin = margin(r = 5)
+    ),
+    axis.text.x = element_text(size = 9.5),
+    axis.text.y = element_text(size = 9.5),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      color = "black",
+      fill = NA,
+      linewidth = 0.5
+    ),
+    legend.position = "right",
+    legend.background = element_blank(),
+    legend.key = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    legend.title = element_text(
+      size = 10,
+      face = "plain"
+    ),
+    legend.text = element_text(size = 10),
+    legend.key.width = unit(0.8, "cm"),
+    legend.key.height = unit(0.4, "cm"),
+    plot.margin = margin(
+      t = 8,
+      r = 8,
+      b = 8,
+      l = 8
+    )
+  )
+
+print(p.nike.ar1)
+```
+
+As the plot above shows, the unadjusted AR(1) forecast was close to the observed value, although its prediction standard error was approximately $0.10$. AICc favored another specification, the AR(1) model failed the diagnostic checks, and the series showed signs of seasonality. We therefore had little reason to expect such a small forecast error for this quarter.
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+##### Shock effect table #############
+estimates.ar1 <- rbind(Kanye.ar1, Drake.ar1, Russell.ar1,Pusha.ar1,
+                    Damian.ar1,Rita.ar1,Weeknd.ar1,Rihanna.ar1,
+                    Dwayne.ar1,Tom.ar1,Stephen.ar1)
+estimates.ar1[, 2] <- estimates.ar1[, 2] ^ 2
+colnames(estimates.ar1) <- c("alpha_hat", "var")
+rownames(estimates.ar1) <- c("Kanye","Drake","Russel W.","Pusha T.",
+                          "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                          "Tom B.","Stephen C.")
+
+##### 
+estimates.full.ar1 <- estimates.ar1
+donor.names.AR1<- c("Kanye","Drake","Russell W.","Pusha T.",
+                         "Damian L.","Rita O.","Weeknd","Rihanna","Dwayne J.",
+                         "Tom B.","Stephen C.")
+estimates.full.ar1<-data.frame(name=donor.names.AR1, estimates.full.ar1)
+estimates.full.ar1$company<-c("Nike","Nike","Nike","Adidas",
+                          "Adidas","Adidas","Puma","Puma","UA","UA","UA")
+estimates.full.ar1$date<-c("11.30.2013","08.31.2015","08.31.2016","09.30.2014",
+                       "12.31.2014","06.30.2014","06.30.2017","06.30.2015",
+                       "03.31.2017","06.30.2017","12.31.2014")
+
+rownames(estimates.full.ar1)<-estimates.full.ar1$name
+estimates.full.ar1$job<-c("singer","singer", "athlete", "singer",
+                      "athlete", "singer",
+                      "singer","singer",
+                      "actor", "athlete", "athlete")
+
+```
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+m.D.ar1<-shock.estimators(data=estimates.full.ar1,             
+                     sim.data=weights.Ed.scale.2,                        
+                     exclude.job=NULL,                              
+                     exclude.name="Rihanna",                            
+                     method="weights",
+                     later.than.date=NA,                         
+                     pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.D.ar1$pred.estimators
+pred.error.D.ar1<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.D.ar1[i,1]<-pred.estimators[i,1]
+    pred.error.D.ar1[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.D.ar1)<-c("Donors",
+                         "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.D.ar1$Donors<-rownames(m.D.ar1$donorset)
+
+m.D.ar1.2<-shock.estimators(data=estimates.full.ar1, 
+                       sim.data=weights.Ed.scale.2,  
+                       exclude.job=c("athlete","actor"),         
+                       exclude.name="Rihanna",                         
+                       method="weights",
+                       later.than.date=NA,                         
+                       pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.D.ar1.2$pred.estimators
+pred.error.D.ar1.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.D.ar1.2[i,1]<-pred.estimators[i,1]
+    pred.error.D.ar1.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.D.ar1.2)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.D.ar1.2$Donors<-rownames(m.D.ar1.2$donorset)
+
+m.D.ar1.3<-shock.estimators(data=estimates.full.ar1, 
+                       sim.data=weights.Ed.scale.2,  
+                       exclude.job=c("athlete","actor"),                    
+                       exclude.name=c("Drake", "Rihanna"),                  
+                       method="weights",
+                       later.than.date=NA,                        
+                       pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.D.ar1.3$pred.estimators
+pred.error.D.ar1.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.D.ar1.3[i,1]<-pred.estimators[i,1]
+    pred.error.D.ar1.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.D.ar1.3)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.D.ar1.3$Donors<-rownames(m.D.ar1.3$donorset)
+
+```
+
+```{r,results='hide',cache=TRUE,echo=FALSE}
+m.G.ar1<-shock.estimators(data=estimates.full.ar1,            
+                     sim.data=weights.6th,                         
+                     exclude.job=NULL,                              
+                     exclude.name="Rihanna",                             
+                     method="weights",
+                     later.than.date=NA,                          
+                     pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.G.ar1$pred.estimators
+pred.error.G.ar1<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.G.ar1[i,1]<-pred.estimators[i,1]
+    pred.error.G.ar1[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.G.ar1)<-c("Donors",
+                         "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.G.ar1$Donors<-rownames(m.G.ar1$donorset)
+
+m.G.ar1.2<-shock.estimators(data=estimates.full.ar1, 
+                       sim.data=weights.6th,  
+                       exclude.job=c("athlete","actor"),         
+                       exclude.name="Rihanna",                         
+                       method="weights",
+                       later.than.date=NA,                         
+                       pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.G.ar1.2$pred.estimators
+pred.error.G.ar1.2<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.G.ar1.2[i,1]<-pred.estimators[i,1]
+    pred.error.G.ar1.2[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.G.ar1.2)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.G.ar1.2$Donors<-rownames(m.G.ar1.2$donorset)
+
+m.G.ar1.3<-shock.estimators(data=estimates.full.ar1, 
+                       sim.data=weights.6th,  
+                       exclude.job=c("athlete","actor"),                    
+                       exclude.name=c("Drake", "Rihanna"),                  
+                       method="weights",
+                       later.than.date=NA,                        
+                       pred.nothing=pred.nothing.ar1)
+
+pred.estimators<-m.G.ar1.3$pred.estimators
+pred.error.G.ar1.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.G.ar1.3[i,1]<-pred.estimators[i,1]
+    pred.error.G.ar1.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.G.ar1.3)<-c("Donors",
+                           "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.G.ar1.3$Donors<-rownames(m.G.ar1.3$donorset)
+
+```
+
+We next report the absolute prediction errors for the adjusted forecasts obtained using the fitted AR(1) models and the TrendSim donor rankings.
+
+```{r,results = "asis",echo=FALSE}
+table.AR.D<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold2(
+      cbind(pad.df(pred.error.D.ar1, max(nrow(pred.error.D.ar1),nrow(pred.error.D.ar1.2),nrow(pred.error.D.ar1.3))), 
+            " " = rep("", max(nrow(pred.error.D.ar1),nrow(pred.error.D.ar1.2),nrow(pred.error.D.ar1.3))), 
+            pad.df(pred.error.D.ar1.2, max(nrow(pred.error.D.ar1),nrow(pred.error.D.ar1.2),nrow(pred.error.D.ar1.3))),
+            " " = rep("", max(nrow(pred.error.D.ar1),nrow(pred.error.D.ar1.2),nrow(pred.error.D.ar1.3))), 
+            pad.df(pred.error.D.ar1.3, max(nrow(pred.error.D.ar1),nrow(pred.error.D.ar1.2),nrow(pred.error.D.ar1.3)))),
+      0.0039,"TrendSim.AR(1)"
+    )[[1]]
+  )
+)
+cat("
+\\begin{center}
+", table.AR.D, "
+\\captionsetup{width=\\textwidth}
+\\captionof{table}{Adjusted prediction error based on ranking the donor pool using TrendSim methodology, where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{center}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+### 6.10 Excluding Kanye West from the most restrictive donor pool {#Kanye}
+
+In the main analysis, we excluded Drake from the most restrictive donor pool because we judged him exceptionally popular relative to Travis Scott. The authors differed on whether the same criterion applied to Kanye West. To assess how sensitive our findings are to this judgment, we repeat the analysis with both Drake and Kanye West excluded.
+
+```{r, results='hide', cache=TRUE,echo=FALSE}
+###################### Donor pool with only singers 
+mKanye.3.ZO.3<-shock.estimators(data=estimates.full, 
+                          sim.data=weights.Ed.scale.2,  
+                          exclude.job=c("athlete","actor"),                     
+                          exclude.name=c("Drake", "Kanye","Rihanna"),                      
+                          method="weights",
+                          later.than.date=NA,
+                          pred.nothing=pred.nothing)
+
+pred.estimators<-mKanye.3.ZO.3$pred.estimators
+pred.error.Kanye.3rd.ZO.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.Kanye.3rd.ZO.3[i,1]<-pred.estimators[i,1]
+    pred.error.Kanye.3rd.ZO.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.Kanye.3rd.ZO.3)<-c("Donors",
+                                 "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.Kanye.3rd.ZO.3$Donors<-rownames(mKanye.3.ZO.3$donorset)
+
+###################
+
+mKanye.6.3<-shock.estimators(data=estimates.full, 
+                       sim.data=weights.6th,  
+                       exclude.job=c("athlete","actor"),                   
+                       exclude.name=c("Drake","Rihanna", "Kanye"),                      
+                       method="weights",
+                       later.than.date=NA,
+                       pred.nothing=pred.nothing)
+
+pred.estimators<-mKanye.6.3$pred.estimators
+pred.error.Kanye.6th.3<-data.frame()
+
+for(i in 1:nrow(pred.estimators)){
+  for (j in 2:ncol(pred.estimators)) {
+    pred.error.Kanye.6th.3[i,1]<-pred.estimators[i,1]
+    pred.error.Kanye.6th.3[i,j]<-round(abs(pred.estimators[i,j]-0.05),4)
+  }
+}
+colnames(pred.error.Kanye.6th.3)<-c("Donors",
+                              "alpha_adj","alpha_IVW","alpha_wadj")
+pred.error.Kanye.6th.3$Donors<-rownames(mKanye.6.3$donorset)
+```
+
+Below, we report the TrendSim results for the $(*.3)$ configuration after excluding both Drake and Kanye West.
+
+```{r,results = "asis",echo=FALSE}
+table.Kanye.1<-remove.table.env(
+  replace.alpha.headers(
+    bold.below.threshold3(
+      pred.error.Kanye.3rd.ZO.3,0.0247,"TrendSim.Kanye"
+      )[[1]]
+    )
+  )
+
+cat("
+\\begin{table}[h!]
+\\centering
+\\begin{minipage}[t]{0.80\\linewidth}
+\\centering
+", table.Kanye.1, "
+\\end{minipage}
+\\captionsetup{width=\\textwidth}
+\\caption{Adjusted prediction error based on the $(.3)$ ranked donor pool, excluding Drake and Kanye as exceptionally popular donors. Results are shown for the TrendSim methodology, where each row’s shock estimator is constructed by aggregating the shock effects of the top-ranked donors up to that row, as described in our paper.}
+\\end{table}
+")
+```
+
+\hyperref[contents]{[Back to Contents]}
+
+## 7. Appendix A B: Sources of collaboration dates {#Appendix A}
+
+Listed below are the online sources used to obtain collaboration release dates for all celebrity collaborators included in this study:
+
+\begin{itemize}
+\item Kanye: \url{https://www.businessinsider.com/kanye-wests-last-nike-shoes-are-selling-for-thousands-2014-2}
+\item Drake: \url{https://www.nicekicks.com/a-detailed-look-at-the-ovo-air-jordan-10s/}
+\item Russell Wilson: \url{https://hypebeast.com/2016/11/russell-wilson-nike-free-train-force-flyknit}
+\item Pusha T: 
+\url{https://hypebeast.com/2014/12/pusha-t-x-adidas-originals-eqt-guidance-93}
+\item Rita O.: \url{https://fashionista.com/2014/05/rita-ora-adidas-collaboration}
+\item Damian L.: \url{https://www.nicekicks.com/adidas-unveils-d-lillard-1-damian-lillards-first-signature-shoe/}
+\item Weeknd: \url{https://www.gq.com/story/the-weeknd-x-puma-parallel}
+\item Rihanna: \url{https://www.vogue.com/article/rihanna-puma-creeper-new-york-fashion-week}
+\item Dwayne Johnson: \url{https://stockx.com/news/armour-rock-delta-black-yellow/}
+\item Tom Brady: \url{https://about.underarmour.com/en-us/stories/press-releases/release.11431.html}
+\item Stephen Curry: \url{https://about.underarmour.com/en-us/stories/press-releases/release.11866.html}
+\item Kendrick Lamar: \url{https://hypebeast.com/2018/1/nike-kendrick-lamar-cortez-kenny-1}
+\end{itemize}
+
+\hyperref[contents]{[Back to Contents]}
+
+## 8. References {#refs}
+
