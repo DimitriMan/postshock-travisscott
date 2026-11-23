@@ -53,7 +53,7 @@ This technical report documents the data and R code used to produce the empirica
 \hspace*{1em}4.3 [Sum of normalized edit distances on raw and scaled data (Methodology E)](#5ish-Methodology)  
 \hspace*{1em}4.4 [Popularity profile similarity (PopSim)](#6-Methodology)  
 5 [Main results](#Results)  
-6 [Appendix A A: Additional analyses](#Supplement)  
+6 [Appendix A: Additional analyses](#Appendix-A)  
 \hspace*{1em}6.1 [Popularity Similarity (PopSim) results](#popsim-results)  
 \hspace*{1em}6.2 [Multiverse analysis](#multiverse-analysis)  
 \hspace*{1em}6.3 [Ariana Grande as an alternative target](#Ari)  
@@ -64,7 +64,7 @@ This technical report documents the data and R code used to produce the empirica
 \hspace*{1em}6.8 [Kylie Jenner as a target with a misspecified donor pool](#Kylie)  
 \hspace*{1em}6.9 [Investigation of AR(1) models](#Using-Ar-Models)  
 \hspace*{1em}6.10 [Excluding Kanye West from the most restrictive donor pool](#Kanye)  
-7 [Appendix B: Sources of collaboration dates](#Appendix A)  
+7 [Appendix B: Sources of collaboration dates](#Appendix-B)  
 8 [References](#refs)
 
 \newpage
@@ -1886,7 +1886,7 @@ cat("
 
 \hyperref[contents]{[Back to Contents]}
 
-## 6. Appendix A A: Additional Analysis {#Supplement}
+## 6. Appendix A: Additional Analysis {#Appendix-A}
 
 ### 6.1 Popularity Similarity (PopSim) results {#popsim-results}
 
@@ -4369,7 +4369,7 @@ cat("
 
 \hyperref[contents]{[Back to Contents]}
 
-## 7. Appendix A B: Sources of collaboration dates {#Appendix A}
+## 7. Appendix B: Sources of collaboration dates {#Appendix-B}
 
 Listed below are the online sources used to obtain collaboration release dates for all celebrity collaborators included in this study:
 
